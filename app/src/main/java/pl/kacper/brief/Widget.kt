@@ -105,25 +105,23 @@ class BriefWidget : GlanceAppWidget() {
                 return@Column
             }
             Spacer(GlanceModifier.height(8.dp))
-            // krypto
-            val mk = b?.optJSONArray("markets")
+            // portfel i poczta
             Row(modifier = GlanceModifier.fillMaxWidth()) {
-                for ((i, sym) in listOf("ETH", "BTC").withIndex()) {
-                    var m: JSONObject? = null
-                    if (mk != null) for (j in 0 until mk.length()) { val x = mk.getJSONObject(j); if (x.optString("sym") == sym) m = x }
-                    if (m != null) {
-                        if (i > 0) Spacer(GlanceModifier.width(6.dp))
-                        Column(modifier = GlanceModifier.defaultWeight().background(ImageProvider(p.chip)).cornerRadius(14.dp).padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(sym, style = t(p.soft, 10, true))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(m.optString("price") + " ", style = t(p.ink, 13, true), maxLines = 1)
-                                if (m.has("chg") && !m.isNull("chg")) {
-                                    val c = m.optDouble("chg")
-                                    Text(fmtPct(c), style = t(if (c >= 0) p.up else p.down, 11, true), maxLines = 1)
-                                }
-                            }
+                val pf = b?.optJSONObject("portfolio")
+                Column(modifier = GlanceModifier.defaultWeight().background(ImageProvider(p.chip)).cornerRadius(14.dp).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text("PORTFEL", style = t(p.soft, 10, true))
+                    if (pf != null && pf.has("total")) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(String.format(PL, "%,.0f zł ", pf.optDouble("total")), style = t(p.ink, 13, true), maxLines = 1)
+                            val c = pf.optDouble("pct"); Text(fmtPct(c), style = t(if (c >= 0) p.up else p.down, 11, true), maxLines = 1)
                         }
-                    }
+                    } else Text("—", style = t(p.ink, 13, true))
+                }
+                Spacer(GlanceModifier.width(6.dp))
+                val mail = b?.optJSONArray("mail")?.length() ?: 0
+                Column(modifier = GlanceModifier.defaultWeight().background(ImageProvider(p.chip)).cornerRadius(14.dp).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Text("POCZTA", style = t(p.soft, 10, true))
+                    Text(if (b?.optBoolean("mailChecked") != true) "—" else if (mail == 0) "nic nie czeka" else "$mail czeka na odp.", style = t(if (mail > 0) p.wine else p.ink, 13, true), maxLines = 1)
                 }
             }
             Spacer(GlanceModifier.height(6.dp))
@@ -148,13 +146,6 @@ class BriefWidget : GlanceAppWidget() {
                         )
                     )
                 }
-            }
-            // odcinek dnia
-            val ep = b?.optJSONObject("episode")
-            if (ep != null && ep.optString("title").isNotBlank() && ep.optString("date") == today.toString()) {
-                Spacer(GlanceModifier.height(6.dp))
-                Text("Odcinek · TikTok " + ep.optString("tiktok") + " · YT " + ep.optString("youtube"), style = t(p.soft, 10, true), maxLines = 1)
-                Text(ep.optString("title"), style = t(p.ink, 13, true), maxLines = 2)
             }
             // egzamin
             val ex = b?.optJSONObject("exam")

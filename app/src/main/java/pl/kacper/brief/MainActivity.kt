@@ -215,7 +215,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
     var gymTick by remember { mutableIntStateOf(0) }
-    val tabs = listOf(Tab("Dziś", "home"), Tab("Rynki", "chart"), Tab("Siłownia", "dumb"), Tab("Twórczość", "play"), Tab("Nauka", "book"))
+    val tabs = listOf(Tab("Start", "home"), Tab("Kalendarz", "cal"), Tab("Poczta", "mail"), Tab("Siłownia", "dumb"), Tab("Więcej", "chart"))
 
     fun reload(force: Boolean) {
         busy = true
@@ -253,13 +253,14 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
         val b = brief
         LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
             msg?.let { m -> item { Note(m) } }
-            if (b == null && tab != 2) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
+            if (b == null && tab == 4) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
+            val changed: () -> Unit = { gymTick++; scope.launch { Repo.syncGym(ctx); BriefWidget().updateAll(ctx) } }
             when (tab) {
-                0 -> if (b != null) todayTab(b, wx) { tab = it }
-                1 -> if (b != null) marketsTab(b)
-                2 -> gymTab(gymTick) { gymTick++; scope.launch { Repo.syncGym(ctx); BriefWidget().updateAll(ctx) } }
-                3 -> if (b != null) creatorTab(b)
-                4 -> if (b != null) studyTab(b)
+                0 -> startTab(b, wx, gymTick, changed) { tab = it }
+                1 -> calendarTab(b)
+                2 -> mailTab(b)
+                3 -> gymTab(gymTick, changed)
+                4 -> if (b != null) moreTab(b)
             }
             item { TextButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("Wyloguj", color = pal.onBg.copy(alpha = .7f)) } }
         }
@@ -670,19 +671,8 @@ fun LazyListScope.marketsTab(b: JSONObject) {
         })
     }
     b.optJSONObject("portfolio")?.let { p ->
-        item {
-            CardBox("Wirtualny portfel", "symulacja · " + p.s("asOf")) {
-                Text(String.format(PLL, "%,.2f zł", p.optDouble("total")), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
-                val pct = p.optDouble("pct"); val bp = p.optDouble("benchPct")
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    Text("Od startu " + fmtPct(pct), color = if (pct >= 0) Up else Down, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text("ETF VT " + fmtPct(bp), color = if (bp >= 0) Up else Down, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-                PortfolioBars(p.optJSONArray("history"))
-                ItemsList(p.optJSONArray("points"), { it.s("b") }, { it.s("p") })
-                LinkText("Otwórz panel portfela", p.s("link"))
-            }
-        }
+        item { PortfolioChartCard(p) }
+        item { CardBox("Co wpływa na wynik") { ItemsList(p.optJSONArray("points"), { it.s("b") }, { it.s("p") }); LinkText("Otwórz panel portfela", p.s("link")) } }
     }
     b.optJSONObject("session")?.let { s -> if (s.optBoolean("weekend")) item { SessionCard(s) } }
     item { CardBox("Krypto: co się dzieje") { ItemsList(b.optJSONArray("crypto"), { it.s("title") }, { it.s("text") }, { it.src() }) } }
@@ -762,17 +752,27 @@ fun LazyListScope.gymTab(tick: Int, changed: () -> Unit) {
 }
 
 @Composable
-fun GymWorkoutCard(changed: () -> Unit) {
+fun GymWorkoutCard(changed: () -> Unit, compactTitle: Boolean = false) {
     val ctx = LocalContext.current
     val plan = remember { GymPlan.get(ctx) }
     val today = LocalDate.now()
     val tw = plan.workoutFor(today)
     val nx = if (tw != null) today to tw else plan.next(today.plusDays(1))
     var done by remember { mutableStateOf(Repo.isDone(ctx, today)) }
-    CardBox(if (tw != null) "Dzisiejszy trening" else "Następny trening", nx?.first?.format(DateTimeFormatter.ofPattern("EEEE d.MM", PLL))) {
+    CardBox(if (tw != null) "Trening na dziś" else "Następny trening", nx?.first?.format(DateTimeFormatter.ofPattern("EEEE d.MM", PLL))) {
         if (nx == null) { P("Brak zaplanowanych treningów."); return@CardBox }
         val (day, w) = nx
-        B(w.name, 20); P(w.focus + " · " + w.time + " · wpisz ciężar, z jakim robisz serie", size = 13)
+        var ticks by remember(day) { mutableStateOf(w.ex.count { Repo.isExDone(ctx, day, it.n) }) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { B(w.name, 20); P(w.focus + " · " + w.time, size = 13) }
+            if (day == today) Text("$ticks/${w.ex.size}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (ticks == w.ex.size) Up else Wine)
+        }
+        if (day == today) {
+            Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(WineL)) {
+                Box(Modifier.fillMaxWidth((ticks.toFloat() / w.ex.size).coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(if (ticks == w.ex.size) Up else Wine2))
+            }
+            if (!compactTitle) P("Odhaczaj ćwiczenia kółkiem, wpisuj ciężar w polu kg.", Mute, 12)
+        } else P("Dziś odpoczynek — poniżej podgląd następnego treningu.", Mute, 12)
         if (day == today) {
             Button(
                 onClick = { done = !done; Repo.setDone(ctx, today, done); changed() },
@@ -780,17 +780,26 @@ fun GymWorkoutCard(changed: () -> Unit) {
                 modifier = Modifier.padding(vertical = 8.dp)
             ) { Text(if (done) "Trening zrobiony ✓" else "Zrobiłem trening") }
         }
-        w.ex.forEachIndexed { i, x -> ExerciseRow(i, x, day, changed) }
+        if (compactTitle && day != today) return@CardBox
+        w.ex.forEachIndexed { i, x ->
+            ExerciseRow(i, x, day, changed, canTick = day == today) { on ->
+                ticks = w.ex.count { Repo.isExDone(ctx, day, it.n) }
+                if (ticks == w.ex.size && !done) { done = true; Repo.setDone(ctx, today, true) }
+                if (!on && done && ticks < w.ex.size) { /* zostaw ręczny stan */ }
+                changed()
+            }
+        }
     }
 }
 
 @Composable
-fun ExerciseRow(i: Int, x: Exercise, day: LocalDate, changed: () -> Unit) {
+fun ExerciseRow(i: Int, x: Exercise, day: LocalDate, changed: () -> Unit, canTick: Boolean = false, onTick: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val pal = LocalPal.current
     val prev = remember(day, x.n) { Repo.lastKgBefore(ctx, day, x.n) }
     var txt by remember(day, x.n) { mutableStateOf(Repo.kg(ctx, day, x.n)?.let { fmtKg(it) } ?: "") }
     var edited by remember { mutableStateOf(false) }
+    var ticked by remember(day, x.n) { mutableStateOf(Repo.isExDone(ctx, day, x.n)) }
     LaunchedEffect(txt) {
         if (!edited) return@LaunchedEffect
         delay(1200)
@@ -802,10 +811,17 @@ fun ExerciseRow(i: Int, x: Exercise, day: LocalDate, changed: () -> Unit) {
             .border(1.dp, pal.border, RoundedCornerShape(14.dp)).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Num(i + 1)
+        if (canTick) {
+            Box(
+                Modifier.size(30.dp).clip(RoundedCornerShape(50)).background(if (ticked) Brush.linearGradient(G_GREEN) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
+                    .border(2.dp, if (ticked) Color(0xFF2E8B57) else Wine2.copy(alpha = .6f), RoundedCornerShape(50))
+                    .clickable { ticked = !ticked; Repo.setExDone(ctx, day, x.n, ticked); onTick(ticked) },
+                contentAlignment = Alignment.Center
+            ) { if (ticked) Text("✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp) else Text("${i + 1}", color = Wine, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+        } else Num(i + 1)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(x.n, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
+            Text(x.n, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (ticked) Soft else Ink)
             Text("${x.s} × ${x.r} · przerwa ${x.rest}", fontSize = 12.sp, color = Soft)
             x.alt?.let { Text("Zamiennik: $it", fontSize = 11.sp, color = Mute) }
             Text(prev?.let { "ostatnio: " + fmtKg(it) + " kg" } ?: "pierwszy raz", fontSize = 11.sp, color = Mute)

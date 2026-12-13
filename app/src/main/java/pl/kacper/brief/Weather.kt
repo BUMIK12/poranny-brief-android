@@ -26,7 +26,7 @@ data class LiveWx(
 object Weather {
     private const val URL = "https://api.open-meteo.com/v1/forecast?latitude=50.3537&longitude=17.8616" +
         "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day" +
-        "&hourly=temperature_2m,weather_code&forecast_hours=12" +
+        "&hourly=temperature_2m,weather_code&forecast_hours=25" +
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunset&forecast_days=2" +
         "&timezone=Europe%2FWarsaw&wind_speed_unit=kmh"
 
@@ -132,6 +132,8 @@ object Ico {
         "moon" to "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
         "auto" to "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z|M12 3v18",
         "users" to "M9 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z|M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6",
+        "cal" to "M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z|M3 10h18M8 3v4M16 3v4",
+        "mail" to "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z|M3 7l9 6 9-6",
         "wind" to "M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"
     )
     private val cache = HashMap<String, ImageVector>()

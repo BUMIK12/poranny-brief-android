@@ -331,6 +331,13 @@ object Repo {
 
     fun setWeight(ctx: Context, day: LocalDate, v: Double) = put(ctx, key("weight", day), v, false)
 
+    /* odhaczanie pojedynczych ćwiczeń */
+    fun isExDone(ctx: Context, day: LocalDate, ex: String): Boolean {
+        val e = Store(ctx).gymLog().optJSONObject(key("ex", day, ex)) ?: return false
+        return !e.optBoolean("del")
+    }
+    fun setExDone(ctx: Context, day: LocalDate, ex: String, on: Boolean) = put(ctx, key("ex", day, ex), if (on) 1.0 else null, !on)
+
     private fun put(ctx: Context, k: String, v: Double?, del: Boolean) {
         val s = Store(ctx); val log = s.gymLog()
         log.put(k, JSONObject().put("v", v ?: JSONObject.NULL).put("del", del).put("dirty", true))
