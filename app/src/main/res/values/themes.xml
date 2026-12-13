@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Brief" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#7A1D36</item>
+        <item name="android:navigationBarColor">#F6EDE8</item>
+        <item name="android:windowBackground">@color/cream</item>
+    </style>
+    <color name="cream">#F6EDE8</color>
+    <color name="wine">#7A1D36</color>
+</resources>

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Poranny brief</string>
+    <string name="widget_name">Poranny brief</string>
+    <string name="widget_desc">Pogoda, krypto, trening i odcinek dnia</string>
+</resources>
