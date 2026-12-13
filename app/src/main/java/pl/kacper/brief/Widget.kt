@@ -9,6 +9,7 @@ import androidx.glance.Button
 import androidx.glance.ButtonDefaults
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
@@ -49,13 +50,17 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private val WINE = Color(0xFF7A1D36)
-private val INK = Color(0xFF2A1A1F)
-private val SOFT = Color(0xFF6E5A5F)
-private val UP = Color(0xFF2E8B57)
-private val DOWN = Color(0xFFB33A4A)
-private val CREAM = Color(0xFFFBF5F2)
 private val PL = Locale("pl", "PL")
+
+private class WPal(val dark: Boolean) {
+    val wine = if (dark) Color(0xFFE88AA4) else Color(0xFF7A1D36)
+    val ink = if (dark) Color(0xFFF5E9EC) else Color(0xFF2A1A1F)
+    val soft = if (dark) Color(0xFFCDB8BE) else Color(0xFF6E5A5F)
+    val up = if (dark) Color(0xFF62C990) else Color(0xFF2E8B57)
+    val down = if (dark) Color(0xFFF08090) else Color(0xFFB33A4A)
+    val bg = if (dark) R.drawable.widget_bg_dark else R.drawable.widget_bg_light
+    val chip = if (dark) R.drawable.widget_chip_dark else R.drawable.widget_chip_light
+}
 
 class BriefWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -67,53 +72,70 @@ class BriefWidget : GlanceAppWidget() {
         val done = Repo.isDone(context, today)
         val next = if (w == null) plan?.next(today.plusDays(1)) else null
         val logged = s.loggedIn
-        provideContent { Content(brief, today, w, done, next, logged) }
+        val wx = Weather.cached(context)
+        val sysDark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val dark = when (s.theme) { "dark" -> true; "light" -> false; else -> sysDark }
+        provideContent { Content(WPal(dark), brief, wx, today, w, done, next, logged) }
     }
 
     @Composable
-    private fun Content(b: JSONObject?, today: LocalDate, w: Workout?, done: Boolean, next: Pair<LocalDate, Workout>?, logged: Boolean) {
+    private fun Content(p: WPal, b: JSONObject?, wx: LiveWx?, today: LocalDate, w: Workout?, done: Boolean, next: Pair<LocalDate, Workout>?, logged: Boolean) {
         val t = { c: Color, size: Int, bold: Boolean -> TextStyle(color = ColorProvider(c), fontSize = size.sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal) }
         Column(
-            modifier = GlanceModifier.fillMaxSize().background(CREAM).cornerRadius(22.dp).padding(14.dp)
+            modifier = GlanceModifier.fillMaxSize().background(ImageProvider(p.bg)).cornerRadius(24.dp).padding(14.dp)
                 .clickable(actionStartActivity<MainActivity>())
         ) {
             val date = today.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", PL)).replaceFirstChar { it.uppercase() }
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(date, style = t(WINE, 13, true), modifier = GlanceModifier.defaultWeight())
-                val wx = b?.optJSONObject("weather")
-                if (wx != null && wx.has("temp")) Text(wx.opt("temp").toString() + "° " + wx.optString("desc"), style = t(INK, 12, false), maxLines = 1)
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text("PORANNY BRIEF", style = t(p.soft, 9, true))
+                    Text(date, style = t(p.wine, 14, true), maxLines = 1)
+                }
+                if (wx != null) {
+                    Text(Weather.emoji(wx.code) + " " + fmtT(wx.temp) + "°", style = t(p.ink, 20, true))
+                } else {
+                    val bw = b?.optJSONObject("weather")
+                    if (bw != null && bw.has("temp")) Text(bw.opt("temp").toString() + "°", style = t(p.ink, 20, true))
+                }
             }
+            if (wx != null) Text(Weather.desc(wx.code) + " · odczuwalna " + fmtT(wx.feels) + "°" + (wx.todayMax?.let { " · max " + fmtT(it) + "°" } ?: ""), style = t(p.soft, 11, false), maxLines = 1)
             if (!logged) {
                 Spacer(GlanceModifier.height(8.dp))
-                Text("Otwórz aplikację i zaloguj się", style = t(INK, 14, true))
+                Text("Otwórz aplikację i zaloguj się", style = t(p.ink, 14, true))
                 return@Column
             }
-            Spacer(GlanceModifier.height(6.dp))
+            Spacer(GlanceModifier.height(8.dp))
             // krypto
             val mk = b?.optJSONArray("markets")
             Row(modifier = GlanceModifier.fillMaxWidth()) {
-                for (sym in listOf("ETH", "BTC")) {
+                for ((i, sym) in listOf("ETH", "BTC").withIndex()) {
                     var m: JSONObject? = null
-                    if (mk != null) for (i in 0 until mk.length()) { val x = mk.getJSONObject(i); if (x.optString("sym") == sym) m = x }
+                    if (mk != null) for (j in 0 until mk.length()) { val x = mk.getJSONObject(j); if (x.optString("sym") == sym) m = x }
                     if (m != null) {
-                        Text(sym + " " + m.optString("price") + " ", style = t(INK, 13, true), maxLines = 1)
-                        if (!m.isNull("chg") && m.has("chg")) {
-                            val c = m.optDouble("chg")
-                            Text(fmtPct(c) + "   ", style = t(if (c >= 0) UP else DOWN, 12, true), maxLines = 1)
+                        if (i > 0) Spacer(GlanceModifier.width(6.dp))
+                        Column(modifier = GlanceModifier.defaultWeight().background(ImageProvider(p.chip)).cornerRadius(14.dp).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(sym, style = t(p.soft, 10, true))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(m.optString("price") + " ", style = t(p.ink, 13, true), maxLines = 1)
+                                if (m.has("chg") && !m.isNull("chg")) {
+                                    val c = m.optDouble("chg")
+                                    Text(fmtPct(c), style = t(if (c >= 0) p.up else p.down, 11, true), maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
             }
-            Spacer(GlanceModifier.height(8.dp))
+            Spacer(GlanceModifier.height(6.dp))
             // siłownia
-            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = GlanceModifier.fillMaxWidth().background(ImageProvider(p.chip)).cornerRadius(14.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     if (w != null) {
-                        Text((if (done) "✓ Trening zrobiony" else "Dziś trening"), style = t(SOFT, 11, false))
-                        Text(w.name, style = t(INK, 15, true), maxLines = 1)
+                        Text((if (done) "✓ Trening zrobiony" else "Dziś trening"), style = t(if (done) p.up else p.soft, 10, true))
+                        Text(w.name, style = t(p.ink, 14, true), maxLines = 1)
                     } else {
-                        Text("Dziś odpoczynek", style = t(SOFT, 11, false))
-                        if (next != null) Text("Następny: " + next.first.format(DateTimeFormatter.ofPattern("EEE d.MM", PL)) + " · " + next.second.name, style = t(INK, 13, true), maxLines = 1)
+                        Text("Dziś odpoczynek", style = t(p.soft, 10, true))
+                        if (next != null) Text("Następny: " + next.first.format(DateTimeFormatter.ofPattern("EEE d.MM", PL)) + " · " + next.second.name, style = t(p.ink, 13, true), maxLines = 1)
                     }
                 }
                 if (w != null) {
@@ -121,8 +143,8 @@ class BriefWidget : GlanceAppWidget() {
                         text = if (done) "Cofnij" else "Zrobione",
                         onClick = actionRunCallback<ToggleDoneAction>(),
                         colors = ButtonDefaults.buttonColors(
-                            backgroundColor = ColorProvider(if (done) Color(0xFFDDEFE4) else WINE),
-                            contentColor = ColorProvider(if (done) UP else Color.White)
+                            backgroundColor = ColorProvider(if (done) Color(0x332E8B57) else Color(0xFF8E2443)),
+                            contentColor = ColorProvider(if (done) p.up else Color.White)
                         )
                     )
                 }
@@ -130,17 +152,17 @@ class BriefWidget : GlanceAppWidget() {
             // odcinek dnia
             val ep = b?.optJSONObject("episode")
             if (ep != null && ep.optString("title").isNotBlank() && ep.optString("date") == today.toString()) {
-                Spacer(GlanceModifier.height(8.dp))
-                Text("Odcinek · TikTok " + ep.optString("tiktok") + " · YT " + ep.optString("youtube"), style = t(SOFT, 11, false), maxLines = 1)
-                Text(ep.optString("title"), style = t(INK, 13, true), maxLines = 2)
+                Spacer(GlanceModifier.height(6.dp))
+                Text("Odcinek · TikTok " + ep.optString("tiktok") + " · YT " + ep.optString("youtube"), style = t(p.soft, 10, true), maxLines = 1)
+                Text(ep.optString("title"), style = t(p.ink, 13, true), maxLines = 2)
             }
             // egzamin
             val ex = b?.optJSONObject("exam")
             if (ex != null && ex.optString("date").isNotBlank()) {
                 val days = runCatching { ChronoUnit.DAYS.between(today, LocalDate.parse(ex.getString("date"))) }.getOrNull()
                 if (days != null && days >= 0) {
-                    Spacer(GlanceModifier.height(6.dp))
-                    Text("Egzamin INF.03 za $days dni", style = t(WINE, 12, true))
+                    Spacer(GlanceModifier.height(4.dp))
+                    Text("Egzamin INF.03 za $days dni", style = t(p.wine, 12, true))
                 }
             }
         }
@@ -173,6 +195,7 @@ class BriefWidgetReceiver : GlanceAppWidgetReceiver() {
 
 class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
+        Weather.refresh(applicationContext, 20)
         Repo.refresh(applicationContext)
         BriefWidget().updateAll(applicationContext)
         return Result.success()
@@ -181,8 +204,8 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
     companion object {
         private val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         fun schedule(ctx: Context) {
-            val req = PeriodicWorkRequestBuilder<RefreshWorker>(2, TimeUnit.HOURS).setConstraints(net).build()
-            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("brief-refresh", ExistingPeriodicWorkPolicy.KEEP, req)
+            val req = PeriodicWorkRequestBuilder<RefreshWorker>(1, TimeUnit.HOURS).setConstraints(net).build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("brief-refresh", ExistingPeriodicWorkPolicy.UPDATE, req)
         }
         fun now(ctx: Context) {
             val req = OneTimeWorkRequestBuilder<RefreshWorker>().setConstraints(net).build()

@@ -124,6 +124,11 @@ class Store(ctx: Context) {
         get() = p.getString("err", null)
         set(v) { p.edit().putString("err", v).apply() }
 
+    /** "auto", "light" albo "dark" */
+    var theme: String
+        get() = p.getString("theme", "auto")!!
+        set(v) { p.edit().putString("theme", v).apply() }
+
     val loggedIn get() = refreshToken != null
 
     fun saveSession(j: JSONObject) {
