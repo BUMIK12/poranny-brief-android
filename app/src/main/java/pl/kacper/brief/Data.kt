@@ -99,14 +99,30 @@ object Supa {
 class Store(ctx: Context) {
     private val p = ctx.applicationContext.getSharedPreferences("brief", Context.MODE_PRIVATE)
 
-    var accessToken: String? get() = p.getString("at", null); set(v) = p.edit().putString("at", v).apply()
-    var refreshToken: String? get() = p.getString("rt", null); set(v) = p.edit().putString("rt", v).apply()
-    var expiresAt: Long get() = p.getLong("exp", 0); set(v) = p.edit().putLong("exp", v).apply()
-    var email: String get() = p.getString("email", "kacperox257@gmail.com")!!; set(v) = p.edit().putString("email", v).apply()
-    var briefJson: String? get() = p.getString("brief", null); set(v) = p.edit().putString("brief", v).apply()
-    var briefDay: String? get() = p.getString("briefDay", null); set(v) = p.edit().putString("briefDay", v).apply()
-    var lastSync: Long get() = p.getLong("sync", 0); set(v) = p.edit().putLong("sync", v).apply()
-    var lastError: String? get() = p.getString("err", null); set(v) = p.edit().putString("err", v).apply()
+    var accessToken: String?
+        get() = p.getString("at", null)
+        set(v) { p.edit().putString("at", v).apply() }
+    var refreshToken: String?
+        get() = p.getString("rt", null)
+        set(v) { p.edit().putString("rt", v).apply() }
+    var expiresAt: Long
+        get() = p.getLong("exp", 0)
+        set(v) { p.edit().putLong("exp", v).apply() }
+    var email: String
+        get() = p.getString("email", "kacperox257@gmail.com")!!
+        set(v) { p.edit().putString("email", v).apply() }
+    var briefJson: String?
+        get() = p.getString("brief", null)
+        set(v) { p.edit().putString("brief", v).apply() }
+    var briefDay: String?
+        get() = p.getString("briefDay", null)
+        set(v) { p.edit().putString("briefDay", v).apply() }
+    var lastSync: Long
+        get() = p.getLong("sync", 0)
+        set(v) { p.edit().putLong("sync", v).apply() }
+    var lastError: String?
+        get() = p.getString("err", null)
+        set(v) { p.edit().putString("err", v).apply() }
 
     val loggedIn get() = refreshToken != null
 
