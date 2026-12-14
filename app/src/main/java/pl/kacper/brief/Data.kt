@@ -331,6 +331,19 @@ object Repo {
 
     fun setWeight(ctx: Context, day: LocalDate, v: Double) = put(ctx, key("weight", day), v, false)
 
+    /* historia ciężarów: ćwiczenie -> lista (dzień, kg) od najstarszego */
+    fun kgHistory(ctx: Context): Map<String, List<Pair<LocalDate, Double>>> {
+        val log = Store(ctx).gymLog(); val out = HashMap<String, ArrayList<Pair<LocalDate, Double>>>()
+        log.keys().forEach { k ->
+            val parts = k.split("|", limit = 3)
+            if (parts.size == 3 && parts[0] == "kg") {
+                val e = log.getJSONObject(k)
+                if (!e.optBoolean("del") && !e.isNull("v")) runCatching { out.getOrPut(parts[2]) { ArrayList() }.add(LocalDate.parse(parts[1]) to e.getDouble("v")) }
+            }
+        }
+        return out.mapValues { it.value.sortedBy { p -> p.first } }
+    }
+
     /* odhaczanie pojedynczych ćwiczeń */
     fun isExDone(ctx: Context, day: LocalDate, ex: String): Boolean {
         val e = Store(ctx).gymLog().optJSONObject(key("ex", day, ex)) ?: return false

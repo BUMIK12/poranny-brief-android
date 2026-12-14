@@ -451,3 +451,108 @@ fun LazyListScope.moreTab(b: JSONObject) {
     item { SectionHead("Nauka do egzaminu") }
     studyTab(b)
 }
+
+/* ===================== WYNIKI SIŁOWNI ===================== */
+@Composable
+fun ResultsCard() {
+    val ctx = LocalContext.current
+    val hist = remember { Repo.kgHistory(ctx) }
+    val plan = remember { GymPlan.get(ctx) }
+    var open by remember { mutableStateOf<String?>(null) }
+    // kolejność jak w planie, potem reszta
+    val order = LinkedHashSet<String>()
+    plan.workouts.values.forEach { w -> w.ex.forEach { if (hist.containsKey(it.n)) order.add(it.n) } }
+    order.addAll(hist.keys)
+    CardBox("Wyniki ćwiczeń", "dotknij, żeby rozwinąć") {
+        if (order.isEmpty()) { P("Wpisuj ciężar przy ćwiczeniach — tu pojawi się historia i postęp każdego z nich.", size = 13); return@CardBox }
+        order.forEach { name ->
+            val h = hist[name] ?: return@forEach
+            val last = h.last().second; val first = h.first().second; val best = h.maxOf { it.second }
+            val diff = last - first
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { open = if (open == name) null else name }.padding(vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${h.size}× · rekord " + kgLabel(best) + " · ostatnio " + h.last().first.format(DateTimeFormatter.ofPattern("d.MM")), fontSize = 11.sp, color = Soft)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(kgLabel(last), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
+                        if (h.size > 1 && first > 0) Text((if (diff >= 0) "+" else "−") + fmtKg(kotlin.math.abs(diff)) + " kg", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (diff >= 0) Up else Down)
+                    }
+                }
+                if (open == name) {
+                    if (h.size >= 2) KgChart(h)
+                    h.reversed().take(10).forEach { (d, v) ->
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                            Text(d.format(DateTimeFormatter.ofPattern("EEEE d.MM", PLS)), fontSize = 12.sp, color = Soft, modifier = Modifier.weight(1f))
+                            Text(kgLabel(v), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KgChart(h: List<Pair<LocalDate, Double>>) {
+    val tm = rememberTextMeasurer()
+    val wine = Wine; val wine2 = Wine2; val soft = Soft; val ink = Ink
+    Canvas(Modifier.fillMaxWidth().height(110.dp).padding(top = 8.dp)) {
+        val left = 6.dp.toPx(); val right = size.width - 6.dp.toPx(); val top = 18.dp.toPx(); val bottom = size.height - 16.dp.toPx()
+        var mn = h.minOf { it.second }; var mx = h.maxOf { it.second }
+        if (mx - mn < 2) { mn -= 1; mx += 1 }
+        fun x(i: Int) = if (h.size == 1) (left + right) / 2 else left + (right - left) * i / (h.size - 1).toFloat()
+        fun y(v: Double) = (bottom - (bottom - top) * ((v - mn) / (mx - mn))).toFloat()
+        val line = Path(); val area = Path()
+        h.forEachIndexed { i, p -> if (i == 0) { line.moveTo(x(i), y(p.second)); area.moveTo(x(i), bottom); area.lineTo(x(i), y(p.second)) } else { line.lineTo(x(i), y(p.second)); area.lineTo(x(i), y(p.second)) } }
+        area.lineTo(x(h.size - 1), bottom); area.close()
+        drawPath(area, Brush.verticalGradient(listOf(wine2.copy(alpha = .28f), wine2.copy(alpha = .02f)), startY = top, endY = bottom))
+        drawPath(line, wine, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        h.forEachIndexed { i, p ->
+            drawCircle(Color.White, 4.dp.toPx(), Offset(x(i), y(p.second))); drawCircle(wine, 2.5.dp.toPx(), Offset(x(i), y(p.second)))
+            if (h.size <= 8 || i == 0 || i == h.size - 1) {
+                val t = tm.measure(fmtKg(p.second), TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ink))
+                drawText(t, topLeft = Offset((x(i) - t.size.width / 2f).coerceIn(0f, size.width - t.size.width), y(p.second) - t.size.height - 3.dp.toPx()))
+                val d = tm.measure(p.first.format(DateTimeFormatter.ofPattern("d.MM")), TextStyle(fontSize = 9.sp, color = soft))
+                drawText(d, topLeft = Offset((x(i) - d.size.width / 2f).coerceIn(0f, size.width - d.size.width), size.height - d.size.height))
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryCard() {
+    val ctx = LocalContext.current
+    val plan = remember { GymPlan.get(ctx) }
+    val done = remember { Repo.doneDays(ctx).sortedDescending() }
+    var open by remember { mutableStateOf<LocalDate?>(null) }
+    CardBox("Historia treningów", if (done.isEmpty()) null else "${done.size} " + if (done.size == 1) "trening" else "treningów") {
+        if (done.isEmpty()) { P("Zrobione treningi pojawią się tutaj razem z ciężarami.", size = 13); return@CardBox }
+        done.take(20).forEach { d ->
+            val w = plan.workoutFor(d)
+            Column(Modifier.fillMaxWidth().clickable { open = if (open == d) null else d }.padding(vertical = 7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(28.dp).clip(RoundedCornerShape(50)).background(Brush.linearGradient(G_GREEN)), contentAlignment = Alignment.Center) { Text("✓", color = Color.White, fontWeight = FontWeight.Bold) }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(w?.name ?: "Trening", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
+                        Text(d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", PLS)), fontSize = 12.sp, color = Soft)
+                    }
+                    Text(if (open == d) "▾" else "▸", color = Wine)
+                }
+                if (open == d) {
+                    val exs = w?.ex ?: emptyList()
+                    if (exs.isEmpty()) P("Brak szczegółów.", size = 12)
+                    exs.forEach { x ->
+                        val v = Repo.kg(ctx, d, x.n)
+                        Row(Modifier.fillMaxWidth().padding(start = 38.dp, top = 4.dp)) {
+                            Text(x.n, fontSize = 12.sp, color = Soft, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(v?.let { kgLabel(it) } ?: "—", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

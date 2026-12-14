@@ -743,6 +743,8 @@ fun joinArr(a: JSONArray?): String = if (a == null) "" else (0 until a.length())
 fun LazyListScope.gymTab(tick: Int, changed: () -> Unit) {
     item(key = "gym-today-$tick") { GymWorkoutCard(changed) }
     item(key = "gym-cal-$tick") { GymCalendarCard() }
+    item(key = "gym-results-$tick") { ResultsCard() }
+    item(key = "gym-history-$tick") { HistoryCard() }
     item(key = "gym-weight-$tick") { WeightCard(changed) }
     item(key = "gym-plan") { GymPlanCard() }
     item(key = "gym-tips") {
@@ -763,19 +765,24 @@ fun GymWorkoutCard(changed: () -> Unit, compactTitle: Boolean = false) {
         if (nx == null) { P("Brak zaplanowanych treningów."); return@CardBox }
         val (day, w) = nx
         var ticks by remember(day) { mutableStateOf(w.ex.count { Repo.isExDone(ctx, day, it.n) }) }
+        val shown = if (day == today && done) w.ex.size else ticks
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { B(w.name, 20); P(w.focus + " · " + w.time, size = 13) }
-            if (day == today) Text("$ticks/${w.ex.size}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (ticks == w.ex.size) Up else Wine)
+            if (day == today) Text("$shown/${w.ex.size}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = if (shown == w.ex.size) Up else Wine)
         }
         if (day == today) {
             Box(Modifier.padding(top = 8.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(WineL)) {
-                Box(Modifier.fillMaxWidth((ticks.toFloat() / w.ex.size).coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(if (ticks == w.ex.size) Up else Wine2))
+                Box(Modifier.fillMaxWidth((shown.toFloat() / w.ex.size).coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(if (shown == w.ex.size) Up else Wine2))
             }
             if (!compactTitle) P("Odhaczaj ćwiczenia kółkiem, wpisuj ciężar w polu kg.", Mute, 12)
         } else P("Dziś odpoczynek — poniżej podgląd następnego treningu.", Mute, 12)
         if (day == today) {
             Button(
-                onClick = { done = !done; Repo.setDone(ctx, today, done); changed() },
+                onClick = {
+                    done = !done; Repo.setDone(ctx, today, done)
+                    if (done) { w.ex.forEach { Repo.setExDone(ctx, today, it.n, true) }; ticks = w.ex.size }
+                    changed()
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = if (done) Up.copy(alpha = .18f) else Color(0xFF8E2443), contentColor = if (done) Up else Color.White),
                 modifier = Modifier.padding(vertical = 8.dp)
             ) { Text(if (done) "Trening zrobiony ✓" else "Zrobiłem trening") }
@@ -799,7 +806,7 @@ fun ExerciseRow(i: Int, x: Exercise, day: LocalDate, changed: () -> Unit, canTic
     val prev = remember(day, x.n) { Repo.lastKgBefore(ctx, day, x.n) }
     var txt by remember(day, x.n) { mutableStateOf(Repo.kg(ctx, day, x.n)?.let { fmtKg(it) } ?: "") }
     var edited by remember { mutableStateOf(false) }
-    var ticked by remember(day, x.n) { mutableStateOf(Repo.isExDone(ctx, day, x.n)) }
+    var ticked by remember(day, x.n) { mutableStateOf(Repo.isExDone(ctx, day, x.n) || (canTick && Repo.isDone(ctx, day))) }
     LaunchedEffect(txt) {
         if (!edited) return@LaunchedEffect
         delay(1200)
@@ -824,7 +831,7 @@ fun ExerciseRow(i: Int, x: Exercise, day: LocalDate, changed: () -> Unit, canTic
             Text(x.n, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (ticked) Soft else Ink)
             Text("${x.s} × ${x.r} · przerwa ${x.rest}", fontSize = 12.sp, color = Soft)
             x.alt?.let { Text("Zamiennik: $it", fontSize = 11.sp, color = Mute) }
-            Text(prev?.let { "ostatnio: " + fmtKg(it) + " kg" } ?: "pierwszy raz", fontSize = 11.sp, color = Mute)
+            Text(prev?.let { "ostatnio: " + kgLabel(it) } ?: "pierwszy raz", fontSize = 11.sp, color = Mute)
         }
         OutlinedTextField(
             value = txt, onValueChange = { v -> if (v.length <= 6) { txt = v.filter { it.isDigit() || it == ',' || it == '.' }; edited = true } },
@@ -834,6 +841,7 @@ fun ExerciseRow(i: Int, x: Exercise, day: LocalDate, changed: () -> Unit, canTic
     }
 }
 
+fun kgLabel(v: Double): String = if (v == 0.0) "masa ciała" else fmtKg(v) + " kg"
 fun fmtKg(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else String.format(PLL, "%.1f", v)
 
 @Composable
