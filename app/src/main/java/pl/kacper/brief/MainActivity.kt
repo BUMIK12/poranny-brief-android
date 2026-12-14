@@ -223,6 +223,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
             wx = Weather.refresh(ctx, if (force) 0 else 15)
             msg = Repo.refresh(ctx)
             if (!store.loggedIn) { onLogout(); return@launch }
+            Exp.sync(ctx)
             brief = store.brief(); gymTick++; busy = false
             BriefWidget().updateAll(ctx)
         }
@@ -260,7 +261,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
                 1 -> calendarTab(b)
                 2 -> mailTab(b)
                 3 -> gymTab(gymTick, changed)
-                4 -> if (b != null) moreTab(b)
+                4 -> if (b != null) moreTab(b, gymTick) { gymTick++; scope.launch { Exp.sync(ctx); gymTick++ } } else expensesSection(gymTick) { gymTick++; scope.launch { Exp.sync(ctx); gymTick++ } }
             }
             item { TextButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("Wyloguj", color = pal.onBg.copy(alpha = .7f)) } }
         }

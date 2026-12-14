@@ -188,6 +188,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
     override suspend fun doWork(): Result {
         Weather.refresh(applicationContext, 20)
         Repo.refresh(applicationContext)
+        Exp.sync(applicationContext)
         BriefWidget().updateAll(applicationContext)
         return Result.success()
     }

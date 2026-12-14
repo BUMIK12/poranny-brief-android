@@ -55,6 +55,7 @@ fun LazyListScope.startTab(b: JSONObject?, wx: LiveWx?, gymTick: Int, changed: (
             PortfolioMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(4) }
         }
     }
+    item(key = "start-exp-$gymTick") { ExpensesMiniCard { go(4) } }
     b?.optJSONObject("portfolio")?.let { p -> if (p.has("history")) item(key = "start-pf") { PortfolioChartCard(p) } }
 }
 
@@ -443,7 +444,9 @@ fun UpcomingCard(b: JSONObject?) {
 @Composable
 fun SectionHead(t: String) = Text(t, color = LocalPal.current.onBg, fontSize = 20.sp, fontWeight = FontWeight.Bold, style = headShadow(), modifier = Modifier.padding(top = 6.dp))
 
-fun LazyListScope.moreTab(b: JSONObject) {
+fun LazyListScope.moreTab(b: JSONObject, tick: Int = 0, changed: () -> Unit = {}) {
+    item { SectionHead("Wydatki") }
+    expensesSection(tick, changed)
     item { SectionHead("Rynki i portfel") }
     marketsTab(b)
     item { SectionHead("Twórczość") }

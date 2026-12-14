@@ -21,6 +21,16 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".WalletListener"
+            android:exported="true"
+            android:label="Poranny brief – wydatki"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".BriefWidgetReceiver"
             android:exported="true"

@@ -214,6 +214,9 @@ object Repo {
         return s.accessToken!!
     }
 
+    /** Ważny token dostępu (odświeża go w razie potrzeby). Wywoływać poza wątkiem UI. */
+    fun accessToken(ctx: Context): String = token(Store(ctx))
+
     private fun <T> withToken(s: Store, f: (String) -> T): T = try { f(token(s)) } catch (e: Supa.AuthException) {
         if (e.message == "401") { s.expiresAt = 0; f(token(s)) } else throw e
     }
