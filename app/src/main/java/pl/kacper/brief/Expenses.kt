@@ -44,6 +44,15 @@ object Cats {
         "Zdrowie i drogeria" to listOf("rossmann", "hebe", "apteka", "super-pharm", "dm ", "natura", "douglas", "sephora", "siłownia", "silownia", "fitness", "gym", "zdrofit", "calypso", "fabryka formy"),
         "Rozrywka" to listOf("kino", "cinema", "multikino", "helios", "eventim", "ebilet", "bilety", "teatr", "bowling", "escape")
     )
+    val emojis = mapOf(
+        "Jedzenie i zakupy" to "🛒", "Na mieście" to "🍔", "Transport i paliwo" to "⛽", "Gry i aplikacje" to "🎮",
+        "Ubrania i sklepy" to "👕", "Zdrowie i drogeria" to "💊", "Rozrywka" to "🎬", "Rachunki i subskrypcje" to "📄", "Inne" to "•"
+    )
+    val short = mapOf(
+        "Jedzenie i zakupy" to "Jedzenie", "Na mieście" to "Na mieście", "Transport i paliwo" to "Transport", "Gry i aplikacje" to "Gry",
+        "Ubrania i sklepy" to "Sklepy", "Zdrowie i drogeria" to "Drogeria", "Rozrywka" to "Rozrywka", "Rachunki i subskrypcje" to "Rachunki", "Inne" to "Inne"
+    )
+    fun emoji(c: String) = emojis[c] ?: "•"
     fun guess(merchant: String): String {
         val m = " " + merchant.lowercase() + " "
         for ((c, keys) in rules) if (keys.any { m.contains(it) }) return c

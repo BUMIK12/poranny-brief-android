@@ -48,14 +48,15 @@ private val PLS = Locale("pl", "PL")
 fun LazyListScope.startTab(b: JSONObject?, wx: LiveWx?, gymTick: Int, changed: () -> Unit, go: (Int) -> Unit) {
     item(key = "start-gym-$gymTick") { GymWorkoutCard(changed, compactTitle = true) }
     item(key = "start-wx") { WeatherChartCard(b, wx) }
-    item(key = "start-mail") { MailSummaryCard(b) { go(2) } }
+    item(key = "start-mail") { MailSummaryCard(b) { go(11) } }
     item(key = "start-exam") {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            ExamMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(4) }
-            PortfolioMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(4) }
+            ExamMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(5) }
+            PortfolioMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(13) }
         }
     }
-    item(key = "start-exp-$gymTick") { ExpensesMiniCard { go(4) } }
+    item(key = "start-exp-$gymTick") { ExpensesMiniCard { go(3) } }
+    if (b?.optJSONObject("social") != null) item(key = "start-social") { SocialMiniCard(b) { go(4) } }
     b?.optJSONObject("portfolio")?.let { p -> if (p.has("history")) item(key = "start-pf") { PortfolioChartCard(p) } }
 }
 
@@ -201,26 +202,6 @@ fun LineChart(h: JSONArray?) {
             val t = tm.measure(pts[i].s("d"), TextStyle(fontSize = 9.sp, color = soft))
             drawText(t, topLeft = Offset((x(i) - t.size.width / 2f).coerceIn(left - 10f, size.width - t.size.width), size.height - t.size.height))
         }
-    }
-}
-
-/* ---------- egzamin i portfel w małych kartach ---------- */
-@Composable
-fun ExamMiniCard(b: JSONObject?, modifier: Modifier, open: () -> Unit) {
-    val ex = b?.optJSONObject("exam")
-    val date = ex?.s("date")?.takeIf { it.isNotBlank() } ?: "2027-01-12"
-    val days = runCatching { ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(date)) }.getOrNull() ?: 0
-    val total = ChronoUnit.DAYS.between(LocalDate.of(2026, 12, 1), LocalDate.parse(date)).toFloat().coerceAtLeast(1f)
-    val prog = (1f - days / total).coerceIn(0f, 1f)
-    Column(modifier.clip(RoundedCornerShape(22.dp)).background(HeroBrush).clickable { open() }.padding(14.dp)) {
-        Text("Egzamin INF.03", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
-        Text(if (days >= 0) "$days" else "✓", color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 46.sp)
-        Text(if (days >= 0) "dni · 12 stycznia" else "po egzaminie", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF))) {
-            Box(Modifier.fillMaxWidth(prog.coerceAtLeast(.03f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color.White))
-        }
-        ex?.optJSONObject("task")?.let { Text("Zadanie dnia: " + it.s("title"), color = Color.White.copy(alpha = .9f), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)) }
     }
 }
 
@@ -443,17 +424,6 @@ fun UpcomingCard(b: JSONObject?) {
 /* ===================== WIĘCEJ ===================== */
 @Composable
 fun SectionHead(t: String) = Text(t, color = LocalPal.current.onBg, fontSize = 20.sp, fontWeight = FontWeight.Bold, style = headShadow(), modifier = Modifier.padding(top = 6.dp))
-
-fun LazyListScope.moreTab(b: JSONObject, tick: Int = 0, changed: () -> Unit = {}) {
-    item { SectionHead("Wydatki") }
-    expensesSection(tick, changed)
-    item { SectionHead("Rynki i portfel") }
-    marketsTab(b)
-    item { SectionHead("Twórczość") }
-    creatorTab(b)
-    item { SectionHead("Nauka do egzaminu") }
-    studyTab(b)
-}
 
 /* ===================== WYNIKI SIŁOWNI ===================== */
 @Composable

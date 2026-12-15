@@ -99,8 +99,16 @@ val HeroBrush = Brush.linearGradient(listOf(Color(0xEBA3304F), Color(0xF06E1830)
 val Gold = Color(0xFFD9A441)
 private val PLL = Locale("pl", "PL")
 
+object Nav { val req = mutableIntStateOf(-1) }
+
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getIntExtra("tab", -1).takeIf { it >= 0 }?.let { Nav.req.intValue = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        intent?.getIntExtra("tab", -1)?.takeIf { it >= 0 }?.let { Nav.req.intValue = it }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -115,7 +123,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             Weather.refresh(this@MainActivity)
             Repo.refresh(this@MainActivity)
-            BriefWidget().updateAll(this@MainActivity)
+            Widgets.updateAll(this@MainActivity)
         }
     }
 }
@@ -144,7 +152,7 @@ fun Root() {
                     theme = theme,
                     onTheme = { t ->
                         theme = t; store.theme = t
-                        (ctx as? ComponentActivity)?.lifecycleScope?.launch { BriefWidget().updateAll(ctx) }
+                        (ctx as? ComponentActivity)?.lifecycleScope?.launch { Widgets.updateAll(ctx) }
                     },
                     onLogout = { store.logout(); logged = false }
                 )
@@ -214,8 +222,14 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
     var msg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    var sub by remember { mutableIntStateOf(0) }
     var gymTick by remember { mutableIntStateOf(0) }
-    val tabs = listOf(Tab("Start", "home"), Tab("Kalendarz", "cal"), Tab("Poczta", "mail"), Tab("Siłownia", "dumb"), Tab("Więcej", "chart"))
+    val tabs = listOf(Tab("Start", "home"), Tab("Plan", "cal"), Tab("Siłownia", "dumb"), Tab("Finanse", "wallet"), Tab("Kanał", "play"), Tab("Nauka", "book"))
+    val subs = mapOf(1 to listOf("Kalendarz", "Poczta"), 3 to listOf("Wydatki", "Rynki i portfel"), 4 to listOf("Wyniki", "Gra", "Trendy"))
+    /* kod przejścia: zakładka + 10 × podzakładka (np. 11 = Plan → Poczta) */
+    val go: (Int) -> Unit = { v -> tab = v % 10; sub = v / 10 }
+    val navReq = Nav.req.intValue
+    LaunchedEffect(navReq) { if (navReq >= 0) { go(navReq); Nav.req.intValue = -1 } }
 
     fun reload(force: Boolean) {
         busy = true
@@ -254,14 +268,17 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
         val b = brief
         LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
             msg?.let { m -> item { Note(m) } }
-            if (b == null && tab == 4) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
+            if (b == null && (tab == 1 || tab == 4)) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
             val changed: () -> Unit = { gymTick++; scope.launch { Repo.syncGym(ctx); BriefWidget().updateAll(ctx) } }
+            val expChanged: () -> Unit = { gymTick++; scope.launch { Exp.sync(ctx); Widgets.updateAll(ctx); gymTick++ } }
+            subs[tab]?.let { names -> item(key = "seg-$tab") { Segmented(names, sub.coerceIn(0, names.size - 1)) { sub = it } } }
             when (tab) {
-                0 -> startTab(b, wx, gymTick, changed) { tab = it }
-                1 -> calendarTab(b)
-                2 -> mailTab(b)
-                3 -> gymTab(gymTick, changed)
-                4 -> if (b != null) moreTab(b, gymTick) { gymTick++; scope.launch { Exp.sync(ctx); gymTick++ } } else expensesSection(gymTick) { gymTick++; scope.launch { Exp.sync(ctx); gymTick++ } }
+                0 -> startTab(b, wx, gymTick, changed, go)
+                1 -> if (sub == 1) mailTab(b) else calendarTab(b)
+                2 -> gymTab(gymTick, changed)
+                3 -> if (sub == 1) { if (b != null) marketsTab(b) } else expensesSection(gymTick, expChanged)
+                4 -> when (sub) { 1 -> gameSection(b); 2 -> trendsSection(b); else -> socialTab(b) }
+                5 -> studyTab(b)
             }
             item { TextButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("Wyloguj", color = pal.onBg.copy(alpha = .7f)) } }
         }
@@ -274,11 +291,11 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
                 val on = tab == i
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(if (on) (if (pal.dark) Color(0x22FFFFFF) else Color.White) else Color.Transparent)
-                        .clickable { tab = i }.padding(vertical = 7.dp),
+                        .clickable { tab = i; sub = 0 }.padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(Ico.get(t.icon), t.title, tint = if (on) Wine else Soft, modifier = Modifier.size(22.dp))
-                    Text(t.title, fontSize = 11.sp, color = if (on) Wine else Soft, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                    Text(t.title, fontSize = 10.5.sp, color = if (on) Wine else Soft, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
                 }
             }
         }
@@ -429,12 +446,10 @@ fun LazyListScope.todayTab(b: JSONObject, wx: LiveWx?, go: (Int) -> Unit) {
         StatGrid(listOfNotNull(
             e?.let { StatItem("Ethereum", it.s("price"), "zmiana 24h", "eth", G_ETH, chgOf(it)) },
             c?.let { StatItem("Bitcoin", it.s("price"), "zmiana 24h", "btc", G_BTC, chgOf(it)) },
-            p?.takeIf { it.has("total") }?.let { StatItem("Wirtualny portfel", String.format(PLL, "%,.0f zł", it.optDouble("total")), "od startu 10 000 zł", "wallet", G_WINE, it.optDouble("pct")) },
-            t?.takeIf { it.has("views") }?.let { StatItem("TikTok " + it.s("handle"), it.s("views"), it.s("videos") + " filmów · " + it.s("range"), "tt", G_DARK) }
+            p?.takeIf { it.has("total") }?.let { StatItem("Wirtualny portfel", String.format(PLL, "%,.0f zł", it.optDouble("total")), "od startu 10 000 zł", "wallet", G_WINE, it.optDouble("pct")) }
         ))
     }
     item { GymTodayCard { go(2) } }
-    item { EpisodeCard(b) }
     item { GameCard(b) }
     item {
         val cal = b.optJSONArray("calendar"); val mail = b.optJSONArray("mail"); val macro = b.optJSONArray("macro")
@@ -610,28 +625,6 @@ fun GymTodayCard(open: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-fun EpisodeCard(b: JSONObject) {
-    val e = b.optJSONObject("episode") ?: return
-    val pl = e.optJSONObject("plan")
-    CardBox("Dziś nagrywasz i wrzucasz", pl?.optString("name")) {
-        if (e.s("title").isBlank() || e.s("date") != LocalDate.now().toString()) {
-            P(if (e.s("title").isNotBlank()) "Odcinek z " + e.s("date") + ": " + e.s("title") + ". Dzisiejszy pojawi się po porannej aktualizacji." else e.s("note").ifBlank { "Na dziś nie ma odcinka w planie." }, size = 13)
-            return@CardBox
-        }
-        B(e.s("title"), 17)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-            listOf(e.s("format"), if (e.s("goal").isNotBlank()) "cel: " + e.s("goal") else "", e.s("length")).filter { it.isNotBlank() }.forEach { Pill(it) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TimeBox("TikTok", e.s("tiktok"), Modifier.weight(1f)); TimeBox("YouTube Shorts", e.s("youtube"), Modifier.weight(1f))
-        }
-        Labeled("Hak w 1. sekundzie: ", e.s("hook")); Labeled("Pytanie do widza: ", e.s("question")); Labeled("Przygotuj w grze: ", e.s("prepare"))
-        Labeled("Trend: ", e.s("trend")); Labeled("Jutro: ", e.s("next"))
-        pl?.let { LinkText("Otwórz plan tygodnia", it.optString("url")) }
     }
 }
 
@@ -940,38 +933,9 @@ fun GymPlanCard() {
     }
 }
 
-/* ---------- TWÓRCZOŚĆ ---------- */
-fun LazyListScope.creatorTab(b: JSONObject) {
-    item { EpisodeCard(b) }
-    b.optJSONObject("tiktok")?.let { t ->
-        item {
-            val y = b.optJSONObject("youtube")
-            StatGrid(listOfNotNull(
-                StatItem("Wyświetlenia TikTok", t.s("views"), t.s("videos") + " filmów · " + t.s("range"), "tt", G_DARK),
-                StatItem("Średnio na film", t.s("avg"), "TikTok", "chart", G_WINE),
-                StatItem("Obserwujący", t.s("followers"), (if (t.optInt("followersChg") >= 0) "+" else "") + t.s("followersChg") + " w 7 dni", "users", G_GREEN),
-                y?.let { StatItem("Wyświetlenia YouTube", it.s("views"), it.s("range") + " · " + it.s("subs") + " subów", "play", G_RED) }
-            ))
-        }
-        item {
-            CardBox("Filmy z 7 dni", "wyświetlenia") {
-                val l = t.optJSONArray("list")
-                val mx = (0 until (l?.length() ?: 0)).maxOfOrNull { l!!.getJSONObject(it).optDouble("views") } ?: 1.0
-                val cols = listOf(Color(0xFF7A1D36), Color(0xFFA3304F), Color(0xFFC2577A), Color(0xFFD98BA2), Color(0xFFC9A9B1), Color(0xFFB9A3A8))
-                for (i in 0 until (l?.length() ?: 0)) {
-                    val x = l!!.getJSONObject(i)
-                    Column(Modifier.padding(vertical = 5.dp)) {
-                        Row { Text(x.s("title"), fontSize = 13.sp, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis); Text(x.s("views"), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Ink) }
-                        Box(Modifier.padding(top = 3.dp).fillMaxWidth().height(9.dp).clip(RoundedCornerShape(50)).background(WineL.copy(alpha = .5f))) {
-                            Box(Modifier.fillMaxWidth((x.optDouble("views") / mx).toFloat().coerceIn(0.02f, 1f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(cols[i % cols.size]))
-                        }
-                    }
-                }
-                P(t.s("note"), Mute, 12)
-            }
-        }
-    }
-    b.optJSONObject("youtube")?.let { y -> if (y.s("note").isNotBlank()) item { CardBox("YouTube · Duo Anvil Games", y.s("range")) { P(y.s("note"), size = 13) } } }
+/* ---------- KANAŁ: gra i trendy ---------- */
+fun LazyListScope.gameSection(b0: JSONObject?) {
+    val b = b0 ?: return
     item { GameCard(b) }
     b.optJSONObject("idea")?.let { idea ->
         item {
@@ -983,7 +947,11 @@ fun LazyListScope.creatorTab(b: JSONObject) {
             }
         }
     }
-    item { CardBox("Trendy na Roblox") { ItemsList(b.optJSONArray("roblox"), { it.s("title") }, { it.s("text") }, { x -> x.s("url").takeIf { it.isNotBlank() }?.let { "źródło" to it } }) } }
+}
+
+fun LazyListScope.trendsSection(b0: JSONObject?) {
+    val b = b0 ?: return
+    if (b.optJSONObject("trends") == null) item { CardBox("Trendy na świecie") { P("Trendy pojawią się po porannej aktualizacji.", size = 13) } }
     b.optJSONObject("trends")?.let { tr ->
         item {
             CardBox("Trendy na świecie", tr.s("date")) {
@@ -1014,26 +982,15 @@ fun LazyListScope.creatorTab(b: JSONObject) {
     }
 }
 
-/* ---------- NAUKA ---------- */
-fun LazyListScope.studyTab(b: JSONObject) {
-    val ex = b.optJSONObject("exam") ?: run { item { CardBox { P("Egzamin za Tobą.") } }; return }
-    item {
-        val days = runCatching { ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(ex.s("date"))) }.getOrNull()
-        CardBox("Odliczanie", "część praktyczna") {
-            Text((days ?: 0).toString(), fontSize = 80.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 82.sp, color = Wine)
-            P("dni do egzaminu INF.03 (12 stycznia 2027)", size = 13)
+/* ---------- przełącznik podzakładek ---------- */
+@Composable
+fun Segmented(names: List<String>, sel: Int, pick: (Int) -> Unit) {
+    val pal = LocalPal.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (pal.dark) Color(0x33000000) else Color(0x40FFFFFF)).padding(4.dp)) {
+        names.forEachIndexed { i, n ->
+            val on = i == sel
+            Text(n, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) Wine else pal.onBg, textAlign = TextAlign.Center, maxLines = 1,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) (if (pal.dark) pal.card else Color.White) else Color.Transparent).clickable { pick(i) }.padding(vertical = 9.dp))
         }
-    }
-    ex.optJSONObject("task")?.let { t ->
-        item {
-            CardBox("Zadanie dnia", "JavaScript") {
-                B(t.s("title"), 16); P(t.s("text"), size = 13)
-                if (t.s("code").isNotBlank()) Text(t.s("code"), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Color(0xFFF6E6EA), lineHeight = 17.sp,
-                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF2A1A1F)).padding(12.dp))
-            }
-        }
-    }
-    ex.optJSONArray("tips")?.let { a ->
-        item { CardBox("Do zapamiętania") { for (i in 0 until a.length()) { val p = a.optString(i).split(" — ", limit = 2); Labeled(p[0] + " — ", p.getOrElse(1) { "" }) } } }
     }
 }

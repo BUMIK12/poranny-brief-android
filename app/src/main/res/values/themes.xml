@@ -4,6 +4,14 @@
         <item name="android:navigationBarColor">#F6EDE8</item>
         <item name="android:windowBackground">@color/cream</item>
     </style>
+    <style name="Theme.Brief.Quick" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
     <color name="cream">#F6EDE8</color>
     <color name="wine">#7A1D36</color>
 </resources>

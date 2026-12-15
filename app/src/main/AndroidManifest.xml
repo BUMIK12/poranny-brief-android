@@ -21,6 +21,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".QuickExpenseActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="pl.kacper.brief.quick"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Brief.Quick"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
         <service
             android:name=".WalletListener"
             android:exported="true"
@@ -41,6 +50,40 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/brief_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".ExpenseWidgetReceiver"
+            android:exported="true"
+            android:label="@string/w_exp">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/expense_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".ExamWidgetReceiver"
+            android:exported="true"
+            android:label="@string/w_exam">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/exam_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".SocialWidgetReceiver"
+            android:exported="true"
+            android:label="@string/w_social">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/social_widget_info" />
         </receiver>
     </application>
 </manifest>

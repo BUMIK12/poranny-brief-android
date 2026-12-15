@@ -53,6 +53,7 @@ import java.util.concurrent.TimeUnit
 private val PL = Locale("pl", "PL")
 
 private class WPal(val dark: Boolean) {
+    val darkMode = dark
     val wine = if (dark) Color(0xFFE88AA4) else Color(0xFF7A1D36)
     val ink = if (dark) Color(0xFFF5E9EC) else Color(0xFF2A1A1F)
     val soft = if (dark) Color(0xFFCDB8BE) else Color(0xFF6E5A5F)
@@ -153,7 +154,8 @@ class BriefWidget : GlanceAppWidget() {
                 val days = runCatching { ChronoUnit.DAYS.between(today, LocalDate.parse(ex.getString("date"))) }.getOrNull()
                 if (days != null && days >= 0) {
                     Spacer(GlanceModifier.height(4.dp))
-                    Text("Egzamin INF.03 za $days dni", style = t(p.wine, 12, true))
+                    val th = ExamT.threat(ExamT.msLeft(LocalDate.parse(ex.getString("date"))) / 86_400_000.0)
+                    Text("Egzamin INF.03 za $days dni · " + th.label, style = t(if (p.dark) th.bright else th.main, 12, true), maxLines = 1)
                 }
             }
         }
@@ -189,7 +191,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         Weather.refresh(applicationContext, 20)
         Repo.refresh(applicationContext)
         Exp.sync(applicationContext)
-        BriefWidget().updateAll(applicationContext)
+        Widgets.updateAll(applicationContext)
         return Result.success()
     }
 

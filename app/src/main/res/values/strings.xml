@@ -1,5 +1,11 @@
 <resources>
     <string name="app_name">Poranny brief</string>
     <string name="widget_name">Poranny brief</string>
-    <string name="widget_desc">Pogoda, krypto, trening i odcinek dnia</string>
+    <string name="widget_desc">Pogoda, portfel, poczta, trening i egzamin</string>
+    <string name="w_exp">Szybki wydatek</string>
+    <string name="w_exp_desc">Dodaj wydatek jednym dotknięciem, suma miesiąca</string>
+    <string name="w_exam">Egzamin INF.03</string>
+    <string name="w_exam_desc">Odliczanie, które czerwienieje z każdym dniem</string>
+    <string name="w_social">TikTok i YouTube</string>
+    <string name="w_social_desc">Wyświetlenia łącznie i w tym tygodniu</string>
 </resources>

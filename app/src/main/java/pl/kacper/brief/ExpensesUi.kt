@@ -52,7 +52,7 @@ fun ExpensesMiniCard(open: () -> Unit) {
     val enabled = remember { WalletListener.enabled(ctx) }
     CardBox("Wydatki", if (enabled) "z Portfela Google" else "włącz odczyt →") {
         Column(Modifier.clickable { open() }) {
-            if (!enabled && list.isEmpty()) { P("Wydatki z płatności telefonem zapiszą się same po włączeniu odczytu powiadomień (Więcej → Wydatki).", size = 13); return@Column }
+            if (!enabled && list.isEmpty()) { P("Wydatki z płatności telefonem zapiszą się same po włączeniu odczytu powiadomień (Finanse → Wydatki).", size = 13); return@Column }
             Row {
                 Column(Modifier.weight(1f)) { Text("Dziś", fontSize = 12.sp, color = Soft); Text(zl(todaySum), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink) }
                 Column(Modifier.weight(1f)) { Text(ym.format(DateTimeFormatter.ofPattern("LLLL", PLE)).replaceFirstChar { it.uppercase() }, fontSize = 12.sp, color = Soft); Text(zl0(monthSum), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink) }
