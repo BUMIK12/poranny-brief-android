@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /** Przerwa z opisu planu: "2–3 min" -> 120 s, "60–90 s" -> 60 s. */
@@ -64,6 +65,7 @@ fun WorkoutScreen(startAt: Int, onClose: () -> Unit) {
         Before(ids.associateWith { r.lifts[it]?.level }, ids.associateWith { r.lifts[it]?.value ?: 0.0 })
     }
     val started = remember { System.currentTimeMillis() }
+    val scope = rememberCoroutineScope()
     var rest by remember { mutableIntStateOf(0) }     // pozostałe sekundy przerwy
     var restTotal by remember { mutableIntStateOf(0) }
     var summary by remember { mutableStateOf(false) }
@@ -99,7 +101,7 @@ fun WorkoutScreen(startAt: Int, onClose: () -> Unit) {
             }
         } else {
             val id = ids[idx]
-            ExercisePane(id, w?.ex?.firstOrNull { it.id == id }, today, ver, onChange = { ver++ }, onSetDone = { secs -> restTotal = secs; rest = secs }, modifier = Modifier.weight(1f))
+            ExercisePane(id, w?.ex?.firstOrNull { it.id == id }, today, ver, onChange = { ver++; scope.launch { Repo.syncGym(ctx) } }, onSetDone = { secs -> restTotal = secs; rest = secs }, modifier = Modifier.weight(1f))
         }
 
         /* pasek przerwy */

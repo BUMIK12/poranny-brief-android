@@ -388,12 +388,17 @@ object Repo {
         runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "my_friends") }) }.getOrNull()
     }
 
-    /** Dodaje znajomego po kodzie. Zwraca null przy sukcesie albo komunikat błędu. */
-    suspend fun addFriend(ctx: Context, code: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        try {
-            val o = JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "add_friend", JSONObject().put("code", code)) })
-            if (o.optBoolean("ok")) true to (o.optString("name").ifBlank { "Znajomy" } + " dodany do znajomych") else false to o.optString("error", "Nie udało się")
-        } catch (e: Exception) { false to "Brak połączenia — spróbuj za chwilę" }
+    /** Osoby w aplikacji ze statusem znajomości: friend / sent / received / none. */
+    suspend fun people(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
+        runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "people") }) }.getOrNull()
+    }
+
+    suspend fun inviteFriend(ctx: Context, code: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "invite_friend", JSONObject().put("code", code)) }).optBoolean("ok") }.getOrDefault(false)
+    }
+
+    suspend fun answerFriend(ctx: Context, code: String, accept: Boolean): Boolean = withContext(Dispatchers.IO) {
+        runCatching { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "answer_friend", JSONObject().put("code", code).put("accept", accept)) }).optBoolean("ok") }.getOrDefault(false)
     }
 
     suspend fun removeFriend(ctx: Context, code: String) = withContext(Dispatchers.IO) {

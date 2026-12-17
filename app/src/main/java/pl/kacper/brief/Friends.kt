@@ -100,7 +100,7 @@ fun Avatar(url: String?, name: String, size: Dp = 44.dp, elite: Boolean = false)
 /* ===================== ZAKŁADKA ZNAJOMI ===================== */
 fun LazyListScope.gymFriends(tick: Int, changed: () -> Unit) {
     item(key = "f-me-$tick") { MyProfileCard(changed) }
-    item(key = "f-add-$tick") { FriendsCard(tick) }
+    item(key = "f-add-$tick") { Column { FriendsCard(tick) } }
     item(key = "f-rank-$tick") { RankingCard(changed) }
 }
 
@@ -157,46 +157,38 @@ fun MyProfileCard(changed: () -> Unit) {
 fun FriendsCard(tick: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val code = remember { Store(ctx).profile()?.code ?: "" }
-    var list by remember { mutableStateOf<JSONArray?>(null) }
+    var people by remember { mutableStateOf<JSONArray?>(null) }
+    var friends by remember { mutableStateOf<JSONArray?>(null) }
     var ver by remember { mutableIntStateOf(0) }
-    var input by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<JSONObject?>(null) }
-    LaunchedEffect(ver, tick) { list = Repo.friends(ctx) }
-    CardBox("Znajomi", list?.let { "${it.length()}" }) {
-        /* mój kod */
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(HeroBrush).padding(14.dp)) {
-            Text("TWÓJ KOD ZNAJOMEGO", color = Color.White.copy(alpha = .75f), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(code.ifBlank { "…" }, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp, modifier = Modifier.weight(1f).clickable {
-                    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("kod", code))
-                    Toast.makeText(ctx, "Skopiowano kod", Toast.LENGTH_SHORT).show()
-                })
-                Text("Wyślij", color = Wine, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).clickable {
-                        val t = "Dodaj mnie w Porannym Briefie 💪 Mój kod: $code\n(Siłownia → Znajomi → wpisz kod)"
-                        ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Wyślij kod"))
-                    }.padding(horizontal = 16.dp, vertical = 10.dp))
+    LaunchedEffect(ver, tick) { people = Repo.people(ctx); friends = Repo.friends(ctx) }
+    fun act(code: String, f: suspend () -> Unit) { busy = code; scope.launch { f(); busy = null; ver++ } }
+    val all = people?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+    val received = all?.filter { it.optString("status") == "received" } ?: emptyList()
+    val others = all?.filter { it.optString("status") != "friend" && it.optString("status") != "received" } ?: emptyList()
+
+    if (received.isNotEmpty()) CardBox("Zaproszenia do Ciebie", "${received.size}") {
+        received.forEach { o ->
+            val code = o.optString("friend_code")
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, o.optString("name"), 44.dp)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(o.optString("name"), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
+                    Text("chce dodać Cię do znajomych", fontSize = 11.sp, color = Soft)
+                }
+                Button(onClick = { act(code) { Repo.answerFriend(ctx, code, true) } }, enabled = busy == null, shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Up), contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Akceptuj") }
+                Text("✕", color = Mute, fontSize = 18.sp, modifier = Modifier.clip(CircleShape).clickable(enabled = busy == null) { act(code) { Repo.answerFriend(ctx, code, false) } }.padding(10.dp))
             }
-            Text("Wyślij kod kumplowi albo wpisz jego kod poniżej — wystarczy, że zrobi to jedna osoba.", color = Color.White.copy(alpha = .8f), fontSize = 11.sp)
         }
-        /* dodawanie */
-        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(input, { v -> input = v.uppercase().filter { it.isLetterOrDigit() }.take(6) }, singleLine = true, placeholder = { Text("Kod znajomego") },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters), shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                busy = true
-                scope.launch { val res = Repo.addFriend(ctx, input); msg = res; busy = false; if (res.first) { input = ""; ver++ } }
-            }, enabled = input.length == 6 && !busy, modifier = Modifier.height(54.dp), shape = RoundedCornerShape(14.dp)) { Text("Dodaj") }
-        }
-        msg?.let { (ok, t) -> P((if (ok) "✓ " else "") + t, if (ok) Up else Down, 12) }
-        /* lista */
-        val a = list
+    }
+    if (received.isNotEmpty()) Spacer(Modifier.height(12.dp))
+
+    CardBox("Twoi znajomi", friends?.let { "${it.length()}" }) {
+        val a = friends
         if (a == null) P("Ładuję…", Mute, 12)
-        else if (a.length() == 0) P("Nie masz jeszcze znajomych. Wymieńcie się kodami — potem zobaczycie się nawzajem w rankingu.", size = 13)
+        else if (a.length() == 0) P("Nie masz jeszcze znajomych. Zaproś kogoś z listy poniżej — gdy potwierdzi, zobaczycie się w rankingu.", size = 13)
         else for (i in 0 until a.length()) {
             val o = a.getJSONObject(i); val st = o.optJSONObject("stats")
             val lv = st?.let { if (it.has("level") && !it.isNull("level")) it.optDouble("level") else null }
@@ -204,7 +196,7 @@ fun FriendsCard(tick: Int) {
                 Avatar(o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, o.optString("name"), 42.dp, (lv ?: 0.0) >= 10)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(o.optString("name").ifBlank { "Bez nicku" }, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
-                    Text(if (o.optBoolean("share_gym") && st != null) st.optString("title", "Bez wyników") + " · ${st.optInt("workouts30")} treningów / 30 dni" else "nie pokazuje wyników siłowni",
+                    Text(if (o.optBoolean("share_gym") && st != null) st.optString("title", "Bez wyników") + " · ${st.optInt("workouts30")} treningów / 30 dni" else "nie dołączył jeszcze do rankingu",
                         fontSize = 11.sp, color = Soft)
                 }
                 if (lv != null) LevelChip(lv, small = true)
@@ -212,12 +204,45 @@ fun FriendsCard(tick: Int) {
             }
         }
     }
+    Spacer(Modifier.height(12.dp))
+    CardBox("Osoby w aplikacji", "zaproś jednym kliknięciem") {
+        if (all == null) P("Ładuję…", Mute, 12)
+        else if (others.isEmpty()) P("Wszyscy z aplikacji są już Twoimi znajomymi.", size = 13)
+        others.forEach { o ->
+            val code = o.optString("friend_code"); val sent = o.optString("status") == "sent"
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, o.optString("name"), 42.dp)
+                Text(o.optString("name").ifBlank { "Bez nicku" }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Ink, modifier = Modifier.weight(1f).padding(start = 12.dp))
+                if (busy == code) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else if (sent) Text("Wysłano ✓ · cofnij", color = Mute, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { act(code) { Repo.answerFriend(ctx, code, false) } }.padding(8.dp))
+                else Button(onClick = { act(code) { Repo.inviteFriend(ctx, code) } }, enabled = busy == null, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Zaproś") }
+            }
+        }
+        P("Zaproszony zobaczy je w aplikacji i musi je potwierdzić.", Mute, 11)
+    }
     removing?.let { o ->
         AlertDialog(onDismissRequest = { removing = null },
             title = { Text("Usunąć " + o.optString("name") + " ze znajomych?") },
-            text = { Text("Przestaniecie się widzieć w rankingu. Zawsze możecie dodać się ponownie kodem.") },
+            text = { Text("Przestaniecie się widzieć w rankingu. Zawsze możecie zaprosić się ponownie.") },
             confirmButton = { TextButton(onClick = { scope.launch { Repo.removeFriend(ctx, o.optString("friend_code")); removing = null; ver++ } }) { Text("Usuń") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Anuluj") } })
+    }
+}
+
+/** Baner na Starcie, gdy ktoś zaprosił Cię do znajomych. */
+@Composable
+fun InviteBanner(open: () -> Unit) {
+    val ctx = LocalContext.current
+    var names by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) { names = Repo.people(ctx)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("status") == "received" }.map { it.optString("name") } } ?: emptyList() }
+    if (names.isEmpty()) return
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(HeroBrush).clickable { open() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("🤝", fontSize = 24.sp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(names.joinToString(", ") + (if (names.size == 1) " zaprasza" else " zapraszają") + " Cię do znajomych", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("Dotknij, żeby potwierdzić", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
+        }
+        Text("›", color = Color.White, fontSize = 24.sp)
     }
 }
 

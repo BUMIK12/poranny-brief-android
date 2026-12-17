@@ -321,6 +321,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
         LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
             msg?.let { m -> item { Note(m) } }
             if (curTab.key == "start") item(key = "upd") { UpdateBanner() }
+            if (curTab.key == "start" && prof?.has("gym") == true) item(key = "inv") { InviteBanner { go("gym:rank") } }
             if (b == null && (curTab.key == "plan" || curTab.key == "kanal")) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
             val changed: () -> Unit = { gymTick++; scope.launch { Repo.syncGym(ctx); Widgets.updateAll(ctx) } }
             val expChanged: () -> Unit = { gymTick++; scope.launch { Exp.sync(ctx); Widgets.updateAll(ctx); gymTick++ } }
