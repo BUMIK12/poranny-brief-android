@@ -880,7 +880,7 @@ fun GymCalendarCard() {
                                             hover = bounds.entries.firstOrNull { it.value.contains(p) }?.key ?: hover
                                         }
                                     },
-                                    onDragEnd = { val m = moving; val h = hover; if (m == d && h != null && h != d) { moving = null; hover = null; drop(m, h) } },
+                                    onDragEnd = { val m = moving; val h = hover; if (m != null && m == d && h != null && h != d) { moving = null; hover = null; drop(m, h) } },
                                     onDragCancel = { }
                                 )
                             }
