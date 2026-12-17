@@ -176,7 +176,13 @@ fun SetupScreen(wizard: Boolean, onDone: () -> Unit, onLogout: (() -> Unit)? = n
                 CardBox("Plan treningowy") {
                     val t = remember { GymTemplates.all(ctx).getJSONObject("templates") }
                     val opts = buildList { if (hasPlan) add("keep" to ("Zostaw obecny plan" to "Bez zmian — " + (curPlan?.optJSONObject("workouts")?.length() ?: 0) + " treningów w planie")); t.keys().forEach { k -> val o = t.getJSONObject(k); add(k to (o.getString("name") to o.getString("desc"))) } }
+                    var lastN = -2
                     opts.forEach { (id, nd) ->
+                        val nDays = if (id == "keep") -1 else t.getJSONObject(id).optInt("n", 0)
+                        if (nDays != lastN) {
+                            lastN = nDays
+                            if (nDays >= 0) Text(when (nDays) { 0 -> "Bez planu"; else -> "$nDays dni w tygodniu" }, fontSize = 12.sp, color = Mute, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                        }
                         val on = tpl == id
                         Row(
                             Modifier.padding(top = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, if (on) Wine2 else pal.border, RoundedCornerShape(14.dp))

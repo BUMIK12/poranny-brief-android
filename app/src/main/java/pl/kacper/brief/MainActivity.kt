@@ -239,7 +239,7 @@ private fun buildTabs(p: Profile?): List<Tab> {
     val out = arrayListOf(Tab("start", "Start", "home"))
     val plan = listOfNotNull(if ("calendar" in m) "cal" to "Kalendarz" else null, if ("mail" in m) "mail" to "Poczta" else null)
     if (plan.isNotEmpty()) out.add(Tab("plan", "Plan", "cal", plan))
-    if ("gym" in m) out.add(Tab("gym", "Siłownia", "dumb"))
+    if ("gym" in m) out.add(Tab("gym", "Siłownia", "dumb", listOf("train" to "Trening", "prog" to "Postępy", "rank" to "Ranking")))
     val fin = listOfNotNull(if ("expenses" in m) "exp" to "Wydatki" else null, if ("markets" in m) "mkt" to "Rynki i portfel" else null)
     if (fin.isNotEmpty()) out.add(Tab("fin", "Finanse", "wallet", fin))
     val kan = listOfNotNull(if ("social" in m) "social" to "Wyniki" else null, if ("game" in m) "game" to "Gra" else null, if ("trends" in m) "trends" to "Trendy" else null)
@@ -288,6 +288,11 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
     // pogoda odświeża się sama co 15 minut, gdy aplikacja jest otwarta
     LaunchedEffect(Unit) { while (true) { delay(15 * 60_000L); wx = Weather.refresh(ctx) } }
 
+    val workoutAt = WorkoutNav.at.value
+    if (workoutAt != null) {
+        WorkoutScreen(workoutAt) { WorkoutNav.at.value = null; gymTick++; scope.launch { Repo.syncGym(ctx); Widgets.updateAll(ctx) } }
+        return
+    }
     if (showSettings) {
         SetupScreen(wizard = false, onDone = { showSettings = false; prof = store.profile(); brief = store.brief(); gymTick++; reload(true) }, onLogout = onLogout, theme = theme, onTheme = onTheme)
         return
@@ -324,7 +329,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
             when (curTab.key) {
                 "start" -> startTab(b, wx, gymTick, changed, go, prof)
                 "plan" -> if (sub == "mail") mailTab(b) else calendarTab(b)
-                "gym" -> gymTab(gymTick, changed) { showSettings = true }
+                "gym" -> when (sub) { "prog" -> gymProgress(gymTick, changed); "rank" -> gymRanking(changed); else -> gymTrain(gymTick, changed) { showSettings = true } }
                 "fin" -> if (sub == "mkt") { if (b != null) marketsTab(b) } else expensesSection(gymTick, expChanged)
                 "kanal" -> when (sub) { "game" -> gameSection(b); "trends" -> trendsSection(b); else -> socialTab(b) }
                 "nauka" -> studyTab(b)

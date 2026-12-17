@@ -1,0 +1,283 @@
+package pl.kacper.brief
+
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+
+/** Przerwa z opisu planu: "2–3 min" -> 120 s, "60–90 s" -> 60 s. */
+fun restSecs(s: String?): Int {
+    if (s.isNullOrBlank()) return 90
+    val n = Regex("\\d+(?:[.,]\\d+)?").find(s)?.value?.replace(',', '.')?.toDoubleOrNull() ?: return 90
+    return (if (s.contains("min")) n * 60 else n).toInt().coerceIn(15, 600)
+}
+
+/** Górna granica zakresu powtórzeń: "8–12" -> 12, "5" -> 5, "max" -> null. */
+fun repTop(s: String?): Int? = s?.let { Regex("\\d+").findAll(it).lastOrNull()?.value?.toIntOrNull() }
+fun repLow(s: String?): Int? = s?.let { Regex("\\d+").find(it)?.value?.toIntOrNull() }
+
+private fun buzz(ctx: Context) {
+    runCatching {
+        val v: Vibrator = if (Build.VERSION.SDK_INT >= 31) (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        else @Suppress("DEPRECATION") (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
+        v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 250, 150, 250, 150, 400), -1))
+    }
+}
+
+private class Before(val level: Map<String, Double?>, val best: Map<String, Double>)
+
+@Composable
+fun WorkoutScreen(startAt: Int, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val pal = LocalPal.current
+    val today = remember { LocalDate.now() }
+    var ver by remember { mutableIntStateOf(0) }
+    val (w, ids) = remember(ver) { todayIds(ctx, today) }
+    var idx by remember { mutableIntStateOf(startAt.coerceIn(0, (ids.size - 1).coerceAtLeast(0))) }
+    val before = remember {
+        val r = GymStats.compute(ctx)
+        Before(ids.associateWith { r.lifts[it]?.level }, ids.associateWith { r.lifts[it]?.value ?: 0.0 })
+    }
+    val started = remember { System.currentTimeMillis() }
+    var rest by remember { mutableIntStateOf(0) }     // pozostałe sekundy przerwy
+    var restTotal by remember { mutableIntStateOf(0) }
+    var summary by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+
+    LaunchedEffect(rest > 0) {
+        while (rest > 0) { delay(1000); rest--; if (rest == 0) buzz(ctx) }
+    }
+    BackHandler { onClose() }
+
+    Column(Modifier.fillMaxSize().background(if (pal.dark) Color(0xFF14101A) else Color(0xFFF7F1F2)).statusBarsPadding().navigationBarsPadding()) {
+        /* górny pasek */
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("✕", fontSize = 22.sp, color = Soft, modifier = Modifier.clip(CircleShape).clickable { onClose() }.padding(8.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                Text(if (summary) "Podsumowanie" else (w?.name ?: "Trening"), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!summary && ids.isNotEmpty()) Text("Ćwiczenie ${idx + 1} z ${ids.size}", fontSize = 12.sp, color = Mute)
+            }
+            if (!summary) Text("Zakończ", color = Wine, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { rest = 0; summary = true }.padding(8.dp))
+        }
+        if (!summary) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            ids.forEachIndexed { i, id ->
+                val has = Repo.sets(ctx, today, id).isNotEmpty() || ver < 0
+                Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(50)).background(when { i == idx -> Wine2; has -> Up; else -> WineL }).clickable { idx = i })
+            }
+        }
+
+        if (summary) { SummaryView(ids, before, started, today) { Repo.setDone(ctx, today, true); onClose() }; return@Column }
+        if (ids.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                B("Dziś brak ćwiczeń w planie", 18)
+                Button(onClick = { picking = true }, modifier = Modifier.padding(top = 12.dp)) { Text("+ Dodaj ćwiczenie") }
+            }
+        } else {
+            val id = ids[idx]
+            ExercisePane(id, w?.ex?.firstOrNull { it.id == id }, today, ver, onChange = { ver++ }, onSetDone = { secs -> restTotal = secs; rest = secs }, modifier = Modifier.weight(1f))
+        }
+
+        /* pasek przerwy */
+        if (rest > 0) {
+            Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(Color(0xFF6E1830), Color(0xFFA3304F)))).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("PRZERWA", color = Color.White.copy(alpha = .75f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                        Text(String.format("%d:%02d", rest / 60, rest % 60), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Text("+15 s", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF)).clickable { rest += 15; restTotal += 15 }.padding(horizontal = 14.dp, vertical = 10.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Pomiń", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0x33FFFFFF)).clickable { rest = 0 }.padding(horizontal = 14.dp, vertical = 10.dp))
+                }
+                LinearProgressIndicator(progress = { if (restTotal > 0) rest / restTotal.toFloat() else 0f }, color = Color.White, trackColor = Color(0x33FFFFFF), modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(5.dp).clip(RoundedCornerShape(50)))
+            }
+        }
+        /* nawigacja */
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { if (idx > 0) idx-- }, enabled = idx > 0, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("‹ Poprzednie") }
+            if (idx < ids.size - 1) Button(onClick = { idx++ }, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Następne ›", fontWeight = FontWeight.Bold) }
+            else Button(onClick = { rest = 0; summary = true }, enabled = ids.isNotEmpty(), modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Up)) { Text("Zakończ ✓", fontWeight = FontWeight.Bold) }
+        }
+        Text("+ Dodaj ćwiczenie do dzisiejszego treningu", color = Wine, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp).clickable { picking = true })
+    }
+    if (picking) ExercisePicker(onDismiss = { picking = false }, onPick = { nid ->
+        Repo.setExtras(ctx, today, (Repo.extras(ctx, today) + nid).distinct()); picking = false; ver++
+        idx = todayIds(ctx, today).second.indexOf(nid).coerceAtLeast(0)
+    })
+}
+
+@Composable
+private fun ExercisePane(id: String, target: Exercise?, today: LocalDate, ver: Int, onChange: () -> Unit, onSetDone: (Int) -> Unit, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val ex = Catalog.get(id)
+    val kind = ex?.kind ?: "w"
+    val sets = remember(id, ver) { Repo.sets(ctx, today, id) }
+    val last = remember(id) { Repo.lastBefore(ctx, today, id) }
+    val bw = remember { Repo.bodyWeight(ctx).coerceAtLeast(30.0) }
+    val lift = remember(id, ver) { GymStats.compute(ctx).lifts[id] }
+    val top = repTop(target?.r); val low = repLow(target?.r)
+    // podpowiedź progresji: w ostatniej sesji wszystkie serie na górze zakresu
+    val progress = kind == "w" && last != null && top != null && last.second.isNotEmpty() && last.second.all { (it.r ?: 0) >= top }
+    val lastTopKg = last?.second?.mapNotNull { it.kg }?.maxOrNull()
+    val n = sets.size
+    // wartości startowe kolejnej serii: poprzednia seria dziś > ta sama seria ostatnio > ostatnia
+    val seed = sets.lastOrNull() ?: last?.second?.getOrNull(n) ?: last?.second?.lastOrNull()
+    var kg by remember(id, n) { mutableDoubleStateOf((seed?.kg ?: 0.0).let { if (n == 0 && progress && lastTopKg != null) lastTopKg + ex!!.step.coerceAtLeast(2.5) else it }) }
+    var reps by remember(id, n) { mutableIntStateOf(seed?.r ?: low ?: if (kind == "t") 30 else 8) }
+    val stepKg = ex?.step?.takeIf { it > 0 && kind == "w" } ?: 2.5
+
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(ex?.name ?: id, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ink, lineHeight = 30.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            Text(listOfNotNull(target?.let { "${it.s} × ${it.r}" }, target?.rest?.let { "przerwa $it" }, ex?.cat).joinToString(" · "), fontSize = 13.sp, color = Soft, modifier = Modifier.weight(1f))
+            LevelChip(lift?.level, lift?.let { GymStats.eliteOver(ex, it.value) } ?: 0)
+        }
+        MuscleBars(ex, 3)
+        target?.alt?.let { Text("Zamiennik: $it", fontSize = 12.sp, color = Mute, modifier = Modifier.padding(top = 4.dp)) }
+        if (last != null) Text("Ostatnio (" + last.first.format(java.time.format.DateTimeFormatter.ofPattern("d.MM")) + "): " + last.second.joinToString(", ") { GymStats.label(it, kind).replace(" kg", "") },
+            fontSize = 13.sp, color = Soft, modifier = Modifier.padding(top = 8.dp))
+        if (progress && n == 0) Text("💪 Ostatnio wszystkie serie na górze zakresu — spróbuj +" + fmtKg(ex!!.step.coerceAtLeast(2.5)) + " kg",
+            fontSize = 13.sp, color = Up, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(10.dp)).background(Up.copy(alpha = .12f)).padding(8.dp))
+
+        /* zrobione serie */
+        if (sets.isNotEmpty()) Column(Modifier.padding(top = 12.dp)) {
+            sets.forEachIndexed { i, s ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(Up.copy(alpha = .1f)).padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("✓ Seria ${i + 1}", color = Up, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.width(90.dp))
+                    Text(GymStats.label(s, kind), fontSize = 15.sp, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    val v = GymStats.value(s, ex, bw)
+                    val prevBest = GymStats.bestBefore(ctx, id, today)
+                    if (prevBest > 0 && v > prevBest + 1e-9 && v >= sets.maxOf { GymStats.value(it, ex, bw) } - 1e-9) Text("🏆 rekord", fontSize = 11.sp, color = Gold, fontWeight = FontWeight.Bold)
+                    Text("✕", color = Mute, modifier = Modifier.padding(start = 10.dp).clickable { Repo.setSets(ctx, today, id, sets.filterIndexed { j, _ -> j != i }); onChange() })
+                }
+            }
+        }
+
+        /* bieżąca seria */
+        Column(Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(LocalPal.current.card).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("SERIA ${n + 1}" + (target?.let { if (n >= it.s) " (dodatkowa)" else " z ${it.s}" } ?: ""), fontSize = 12.sp, color = Mute, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            if (kind == "w" || kind == "bw") Stepper(if (kind == "w") "ciężar (kg)" else "obciążenie (+kg)", fmtKg(kg), { kg = (kg - stepKg).coerceAtLeast(0.0) }, { kg += stepKg })
+            if (kind != "cardio") Stepper(if (kind == "t") "czas (s)" else "powtórzenia", if (kind == "t") "$reps" else "$reps", { reps = (reps - (if (kind == "t") 5 else 1)).coerceAtLeast(0) }, { reps += if (kind == "t") 5 else 1 })
+            if (kind == "cardio") Stepper("minuty", "$reps", { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 })
+            val v = GymStats.value(SetE(if (kind == "w" || kind == "bw") kg else null, reps), ex, bw)
+            GymStats.level(ex, v)?.let { lv -> Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) { Text("ta seria to ", fontSize = 12.sp, color = Mute); LevelChip(lv, GymStats.eliteOver(ex, v), small = true) } }
+            Button(
+                onClick = {
+                    Repo.setSets(ctx, today, id, sets + SetE(if (kind == "w" || kind == "bw") kg.takeIf { kind == "w" || it > 0 } else null, reps))
+                    onChange(); onSetDone(restSecs(target?.rest))
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(58.dp), shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Up)
+            ) { Text("Seria zrobiona ✓", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+        }
+        ex?.let { Text(tipFor(it), fontSize = 12.sp, color = Mute, modifier = Modifier.padding(top = 10.dp)) }
+    }
+}
+
+private fun tipFor(e: Ex): String = when (e.kind) {
+    "w" -> "Level liczony z szacowanego maksa (ciężar × powtórzenia) względem Twojej masy ciała."
+    "bw" -> "Level liczony z liczby powtórzeń; dodatkowe obciążenie podbija wynik."
+    "t" -> "Level liczony z czasu utrzymania."
+    else -> "Cardio nie ma levelu — liczy się do treningów i serii."
+}
+
+@Composable
+private fun Stepper(label: String, value: String, minus: () -> Unit, plus: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 10.dp)) {
+        Text(label, fontSize = 12.sp, color = Soft)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StepBtn("−", minus)
+            Text(value, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = Ink, textAlign = TextAlign.Center, modifier = Modifier.width(140.dp))
+            StepBtn("+", plus)
+        }
+    }
+}
+
+@Composable
+private fun StepBtn(t: String, on: () -> Unit) {
+    Box(Modifier.size(58.dp).clip(CircleShape).background(WineL).border(1.dp, Wine2.copy(alpha = .3f), CircleShape).clickable { on() }, contentAlignment = Alignment.Center) {
+        Text(t, fontSize = 30.sp, color = Wine, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SummaryView(ids: List<String>, before: Before, started: Long, today: LocalDate, finish: () -> Unit) {
+    val ctx = LocalContext.current
+    val r = remember { GymStats.compute(ctx) }
+    val bw = remember { Repo.bodyWeight(ctx).coerceAtLeast(30.0) }
+    val mins = ((System.currentTimeMillis() - started) / 60000).toInt()
+    var nSets = 0; var volume = 0.0
+    val records = ArrayList<String>(); val ups = ArrayList<Pair<String, Pair<Double?, Double?>>>()
+    ids.forEach { id ->
+        val ex = Catalog.get(id); val s = Repo.sets(ctx, today, id)
+        nSets += s.size
+        s.forEach { if (ex?.kind == "w") volume += (it.kg ?: 0.0) * (it.r ?: 0) }
+        val best = s.maxOfOrNull { GymStats.value(it, ex, bw) } ?: 0.0
+        if (best > 0 && (before.best[id] ?: 0.0) > 0 && best > (before.best[id] ?: 0.0) + 1e-9) records.add(ex?.name ?: id)
+        val a = before.level[id]; val b = r.lifts[id]?.level
+        if (b != null && (a == null || b - a >= 0.1)) ups.add((ex?.name ?: id) to (a to b))
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(HeroBrush).padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("🔥", fontSize = 40.sp)
+            Text("Dobra robota!", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf((if (mins > 0) "$mins min" else "–") to "czas", "$nSets" to "serii", (fmtKg(Math.round(volume).toDouble()) + " kg") to "objętość").forEach { (v, t) ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color(0x26FFFFFF)).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(v, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
+                        Text(t, color = Color.White.copy(alpha = .8f), fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        if (records.isNotEmpty()) CardBox("🏆 Nowe rekordy") { records.forEach { P("• $it", Ink, 14) } }
+        if (ups.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            CardBox("Levele w górę") {
+                ups.forEach { (n, p) ->
+                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(n, fontSize = 14.sp, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        LevelChip(p.first, small = true); Text("  →  ", color = Up, fontWeight = FontWeight.Bold); LevelChip(p.second, small = true)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        CardBox("Twoja ranga") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                B((if (r.elite) "👑 " else "") + r.title + (if (r.cali) " · 🤸 Kalistenik" else ""), 18)
+                Spacer(Modifier.weight(1f)); LevelChip(r.level)
+            }
+            LevelBar(r.level, Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
+        Button(onClick = finish, modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(54.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = Up)) {
+            Text("Zapisz trening ✓", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
