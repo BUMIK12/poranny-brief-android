@@ -94,6 +94,16 @@ object Supa {
         check(code, text)
     }
 
+    /** Zdjęcie profilowe do Storage (avatars/<uid>/avatar.jpg, nadpisuje poprzednie). */
+    fun uploadAvatar(token: String, uid: String, jpg: ByteArray) {
+        val (code, text) = call(
+            Request.Builder().url("$URL/storage/v1/object/avatars/$uid/avatar.jpg").header("apikey", KEY).header("Authorization", "Bearer $token")
+                .header("x-upsert", "true").header("cache-control", "3600")
+                .post(jpg.toRequestBody("image/jpeg".toMediaType())).build()
+        )
+        check(code, text)
+    }
+
     fun rpc(token: String, fn: String, body: JSONObject = JSONObject()): String {
         val (code, text) = call(
             Request.Builder().url("$URL/rest/v1/rpc/$fn").header("apikey", KEY).header("Authorization", "Bearer $token")
@@ -116,6 +126,8 @@ class Profile(val o: JSONObject) {
     val weight: Double? get() = if (o.has("weight") && !o.isNull("weight")) o.optDouble("weight") else null
     val share: Boolean get() = o.optBoolean("share_gym")
     val onboarded: Boolean get() = o.optBoolean("onboarded")
+    val avatar: String? get() = o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }
+    val code: String get() = o.optString("friend_code").takeIf { it != "null" } ?: ""
     val keyLifts: List<String> get() = gym.optJSONArray("key")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
 }
 
@@ -370,6 +382,33 @@ object Repo {
             withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", changes.put("updated_at", Instant.now().toString())) }
             null
         } catch (e: Exception) { "Nie udało się zapisać na serwerze – spróbuj później" }
+    }
+
+    suspend fun friends(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
+        runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "my_friends") }) }.getOrNull()
+    }
+
+    /** Dodaje znajomego po kodzie. Zwraca null przy sukcesie albo komunikat błędu. */
+    suspend fun addFriend(ctx: Context, code: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
+            val o = JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "add_friend", JSONObject().put("code", code)) })
+            if (o.optBoolean("ok")) true to (o.optString("name").ifBlank { "Znajomy" } + " dodany do znajomych") else false to o.optString("error", "Nie udało się")
+        } catch (e: Exception) { false to "Brak połączenia — spróbuj za chwilę" }
+    }
+
+    suspend fun removeFriend(ctx: Context, code: String) = withContext(Dispatchers.IO) {
+        runCatching { withToken(Store(ctx)) { Supa.rpc(it, "remove_friend", JSONObject().put("code", code)) } }
+    }
+
+    /** Wysyła zdjęcie profilowe i zapisuje jego adres w profilu. */
+    suspend fun uploadAvatar(ctx: Context, jpg: ByteArray): String? = withContext(Dispatchers.IO) {
+        val s = Store(ctx)
+        try {
+            val uid = s.userId ?: JSONArray(withToken(s) { Supa.get(it, "profiles?select=user_id") }).getJSONObject(0).getString("user_id").also { s.userId = it }
+            withToken(s) { Supa.uploadAvatar(it, uid, jpg) }
+            val url = "${Supa.URL}/storage/v1/object/public/avatars/$uid/avatar.jpg?v=${System.currentTimeMillis() / 1000}"
+            saveProfile(ctx, JSONObject().put("avatar_url", url))
+        } catch (e: Exception) { "Nie udało się wysłać zdjęcia" }
     }
 
     suspend fun ranking(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {

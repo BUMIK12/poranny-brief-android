@@ -239,7 +239,7 @@ private fun buildTabs(p: Profile?): List<Tab> {
     val out = arrayListOf(Tab("start", "Start", "home"))
     val plan = listOfNotNull(if ("calendar" in m) "cal" to "Kalendarz" else null, if ("mail" in m) "mail" to "Poczta" else null)
     if (plan.isNotEmpty()) out.add(Tab("plan", "Plan", "cal", plan))
-    if ("gym" in m) out.add(Tab("gym", "Siłownia", "dumb", listOf("train" to "Trening", "prog" to "Postępy", "rank" to "Ranking")))
+    if ("gym" in m) out.add(Tab("gym", "Siłownia", "dumb", listOf("train" to "Trening", "prog" to "Postępy", "rank" to "Znajomi")))
     val fin = listOfNotNull(if ("expenses" in m) "exp" to "Wydatki" else null, if ("markets" in m) "mkt" to "Rynki i portfel" else null)
     if (fin.isNotEmpty()) out.add(Tab("fin", "Finanse", "wallet", fin))
     val kan = listOfNotNull(if ("social" in m) "social" to "Wyniki" else null, if ("game" in m) "game" to "Gra" else null, if ("trends" in m) "trends" to "Trendy" else null)
@@ -320,6 +320,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
         val b = brief
         LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f).fillMaxWidth()) {
             msg?.let { m -> item { Note(m) } }
+            if (curTab.key == "start") item(key = "upd") { UpdateBanner() }
             if (b == null && (curTab.key == "plan" || curTab.key == "kanal")) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
             val changed: () -> Unit = { gymTick++; scope.launch { Repo.syncGym(ctx); Widgets.updateAll(ctx) } }
             val expChanged: () -> Unit = { gymTick++; scope.launch { Exp.sync(ctx); Widgets.updateAll(ctx); gymTick++ } }
@@ -329,7 +330,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
             when (curTab.key) {
                 "start" -> startTab(b, wx, gymTick, changed, go, prof)
                 "plan" -> if (sub == "mail") mailTab(b) else calendarTab(b)
-                "gym" -> when (sub) { "prog" -> gymProgress(gymTick, changed); "rank" -> gymRanking(changed); else -> gymTrain(gymTick, changed) { showSettings = true } }
+                "gym" -> when (sub) { "prog" -> gymProgress(gymTick, changed); "rank" -> gymFriends(gymTick, changed); else -> gymTrain(gymTick, changed) { showSettings = true } }
                 "fin" -> if (sub == "mkt") { if (b != null) marketsTab(b) } else expensesSection(gymTick, expChanged)
                 "kanal" -> when (sub) { "game" -> gameSection(b); "trends" -> trendsSection(b); else -> socialTab(b) }
                 "nauka" -> studyTab(b)
@@ -506,14 +507,18 @@ fun LazyListScope.todayTab(b: JSONObject, wx: LiveWx?, go: (Int) -> Unit) {
     item { GameCard(b) }
     item {
         val cal = b.optJSONArray("calendar"); val mail = b.optJSONArray("mail"); val macro = b.optJSONArray("macro")
-        CardBox("Kalendarz", LocalDate.now().format(DateTimeFormatter.ofPattern("d MMMM", PLL))) {
-            WeekStrip(b)
+        val ctx = LocalContext.current
+        var sel by remember { mutableStateOf(LocalDate.now()) }
+        var wk by remember { mutableIntStateOf(0) }
+        CardBox("Kalendarz", "dotknij dnia") {
+            WeekStrip(b, sel, wk, { sel = it }, { wk += it })
             Spacer(Modifier.height(8.dp))
-            val ev = ArrayList<Pair<String, String>>()
-            cal?.let { for (i in 0 until it.length()) { val x = it.getJSONObject(i); ev.add(x.s("title") to (x.s("when").ifBlank { x.s("date") })) } }
-            macro?.let { for (i in 0 until minOf(3, it.length())) { val x = it.getJSONObject(i); ev.add(x.s("title") to x.s("when")) } }
-            if (ev.isEmpty()) P("Brak wydarzeń.", size = 13)
-            ev.take(4).forEach { (t, w) -> EventRow(t, w) }
+            val t0 = LocalDate.now()
+            Text(when (sel) { t0 -> "Dziś"; t0.plusDays(1) -> "Jutro"; t0.minusDays(1) -> "Wczoraj"; else -> sel.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", PLL)).replaceFirstChar { it.uppercase() } },
+                fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
+            val its = dayItems(ctx, b, sel)
+            if (its.isEmpty()) P(if (sel.isAfter(t0.plusDays(13))) "Brief zna wydarzenia na 2 tygodnie do przodu." else "Nic zaplanowanego.", size = 13)
+            its.forEach { DayRow(it) }
             if ((mail?.length() ?: 0) > 0) { Spacer(Modifier.height(8.dp)); B("Poczta", 14); ItemsList(mail, { it.s("title") }, { it.s("text") }) }
             else if (b.optBoolean("mailChecked")) P("Poczta: nic nie czeka na Twoją odpowiedź.", Mute, 12)
         }
@@ -533,24 +538,35 @@ fun EventRow(title: String, w: String) {
 }
 
 @Composable
-fun WeekStrip(b: JSONObject) {
+fun WeekStrip(b: JSONObject, sel: LocalDate, wk: Int, onSel: (LocalDate) -> Unit, onWeek: (Int) -> Unit) {
+    val ctx = LocalContext.current
     val today = LocalDate.now()
-    val mon = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    val mon = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).plusWeeks(wk.toLong())
     val evDays = HashSet<String>()
     b.optJSONArray("calendar")?.let { for (i in 0 until it.length()) evDays.add(it.getJSONObject(i).s("date")) }
     b.optJSONArray("macro")?.let { for (i in 0 until it.length()) evDays.add(it.getJSONObject(i).s("date")) }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val plan = remember { GymPlan.get(ctx) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("‹", fontSize = 22.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onWeek(-1); onSel(sel.minusWeeks(1)) }.padding(horizontal = 6.dp))
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         for (i in 0 until 7) {
-            val d = mon.plusDays(i.toLong()); val on = d == today
+            val d = mon.plusDays(i.toLong()); val on = d == today; val isSel = d == sel
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) HeroBrush else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))).padding(vertical = 6.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (on) HeroBrush else Brush.linearGradient(listOf(if (isSel) WineL else Color.Transparent, if (isSel) WineL else Color.Transparent)))
+                    .then(if (isSel && !on) Modifier.border(1.dp, Wine2, RoundedCornerShape(12.dp)) else if (isSel) Modifier.border(2.dp, Gold, RoundedCornerShape(12.dp)) else Modifier)
+                    .clickable { onSel(d) }.padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(d.format(DateTimeFormatter.ofPattern("EEE", PLL)).replace(".", ""), fontSize = 11.sp, color = if (on) Color.White.copy(alpha = .85f) else Soft)
                 Text(d.dayOfMonth.toString(), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (on) Color.White else Ink)
-                Box(Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(if (evDays.contains(d.toString())) (if (on) Color.White else Wine2) else Color.Transparent))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Box(Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(if (evDays.contains(d.toString())) (if (on) Color.White else Wine2) else Color.Transparent))
+                    if (plan.workoutFor(d) != null || Repo.isDone(ctx, d)) Box(Modifier.size(5.dp).clip(RoundedCornerShape(50)).background(if (on) Color.White else if (Repo.isDone(ctx, d)) Up else Gold))
+                }
             }
         }
+        }
+        Text("›", fontSize = 22.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onWeek(1); onSel(sel.plusWeeks(1)) }.padding(horizontal = 6.dp))
     }
 }
 
@@ -797,36 +813,72 @@ fun GymCalendarCard() {
     val plan = remember { GymPlan.get(ctx) }
     val today = LocalDate.now()
     val done = Repo.doneDays(ctx)
-    var mon = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-    val ahead = (0..6).any { val d = mon.plusDays(it.toLong()); !d.isBefore(today) && plan.workoutFor(d) != null && d !in done }
-    val nextWk = !ahead && today.dayOfWeek == java.time.DayOfWeek.SUNDAY
-    if (nextWk) mon = mon.plusWeeks(1)
-    if (plan.isEmpty && done.isEmpty()) return
-    CardBox("Kalendarz treningów", "3 tygodnie") {
+    val logged = remember { Repo.history(ctx).values.flatMap { l -> l.map { it.first } }.toSet() }
+    var shift by remember { mutableIntStateOf(0) }
+    var sel by remember { mutableStateOf(today) }
+    if (plan.isEmpty && done.isEmpty() && logged.isEmpty()) return
+    val mon = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).plusWeeks(shift.toLong() - 1)
+    CardBox("Kalendarz treningów", "dotknij dnia") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("‹", fontSize = 22.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { shift -= 3 }.padding(horizontal = 10.dp))
+            Text(mon.format(DateTimeFormatter.ofPattern("d.MM")) + " – " + mon.plusDays(20).format(DateTimeFormatter.ofPattern("d.MM")), fontSize = 13.sp, color = Soft, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            if (shift != 0) Text("dziś", fontSize = 12.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { shift = 0; sel = today }.padding(horizontal = 8.dp))
+            Text("›", fontSize = 22.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { shift += 3 }.padding(horizontal = 10.dp))
+        }
         Row { listOf("pn", "wt", "śr", "cz", "pt", "sb", "nd").forEach { Text(it, fontSize = 11.sp, color = Mute, modifier = Modifier.weight(1f), textAlign = TextAlign.Center) } }
         for (wk in 0 until 3) {
             Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (i in 0 until 7) {
                     val d = mon.plusDays((wk * 7 + i).toLong())
-                    val w = plan.workoutFor(d); val isDone = d in done; val note = plan.notes[d]
-                    val bg = when { w == null -> (if (pal.dark) Color(0x0DFFFFFF) else Color(0x59FFFFFF)); isDone -> Up.copy(alpha = .18f); d.isBefore(today) -> Down.copy(alpha = .10f); else -> WineL }
-                    val fg = when { w == null -> Mute; isDone -> Up; d.isBefore(today) -> Down; else -> Wine }
+                    val w = plan.workoutFor(d); val isDone = d in done || (w == null && d in logged); val note = plan.notes[d]
+                    val bg = when { isDone -> Up.copy(alpha = .18f); w == null -> (if (pal.dark) Color(0x0DFFFFFF) else Color(0x59FFFFFF)); d.isBefore(today) -> Down.copy(alpha = .10f); else -> WineL }
+                    val fg = when { isDone -> Up; w == null -> Mute; d.isBefore(today) -> Down; else -> Wine }
                     Column(
                         Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(bg)
-                            .then(if (d == today) Modifier.border(2.dp, Wine2, RoundedCornerShape(10.dp)) else if (note != null) Modifier.border(1.dp, Gold, RoundedCornerShape(10.dp)) else Modifier)
-                            .padding(vertical = 5.dp),
+                            .then(when { d == sel -> Modifier.border(2.dp, Ink, RoundedCornerShape(10.dp)); d == today -> Modifier.border(2.dp, Wine2, RoundedCornerShape(10.dp)); note != null -> Modifier.border(1.dp, Gold, RoundedCornerShape(10.dp)); else -> Modifier })
+                            .clickable { sel = d }.padding(vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(d.dayOfMonth.toString(), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
-                        if (w != null) Text((if (isDone) "✓" else "") + w.name.replace("Całe ciało ", "").replace("Dół + brzuch", "Dół"), fontSize = 9.sp, color = fg, maxLines = 1)
+                        val lbl = w?.name?.replace("Całe ciało ", "")?.replace("Dół + brzuch", "Dół") ?: if (isDone) "dodatk." else null
+                        if (lbl != null) Text((if (isDone) "✓" else "") + lbl, fontSize = 9.sp, color = fg, maxLines = 1)
                     }
                 }
             }
         }
-        val wkEnd = mon.plusDays(6); var pl = 0; var got = 0
-        var d = mon; while (!d.isAfter(wkEnd)) { if (plan.workoutFor(d) != null) { pl++; if (d in done) got++ }; d = d.plusDays(1) }
-        Text((if (nextWk) "Następny tydzień: " else "Ten tydzień: ") + "$got / $pl · razem ${done.size}", fontSize = 13.sp, color = Soft, modifier = Modifier.padding(top = 10.dp))
-        plan.notes.keys.filter { !it.isBefore(today) }.minOrNull()?.let { k -> P("Złota ramka: " + k.dayOfMonth + "." + k.monthValue + " – " + plan.notes[k], Mute, 12) }
+        val wkStart = GymStats.weekOf(today); var pl = 0; var got = 0
+        for (i in 0 until 7) { val d = wkStart.plusDays(i.toLong()); if (plan.workoutFor(d) != null) { pl++; if (d in done) got++ } }
+        Text("Ten tydzień: $got / $pl · razem ${done.size}", fontSize = 13.sp, color = Soft, modifier = Modifier.padding(top = 10.dp))
+        GymDayDetail(sel)
+    }
+}
+
+/** Co było (albo będzie) danego dnia: plan, zapisane serie, notatka. */
+@Composable
+fun GymDayDetail(d: LocalDate) {
+    val ctx = LocalContext.current
+    val today = LocalDate.now()
+    val plan = remember { GymPlan.get(ctx) }
+    val w = plan.workoutFor(d)
+    val ids = ((w?.ex?.map { it.id } ?: emptyList()) + Repo.extras(ctx, d) + Repo.history(ctx).filter { (_, l) -> l.any { it.first == d } }.keys).distinct()
+    val isDone = Repo.isDone(ctx, d)
+    Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(WineL.copy(alpha = if (LocalPal.current.dark) .18f else .45f)).padding(12.dp)) {
+        Text(when (d) { today -> "Dziś"; today.plusDays(1) -> "Jutro"; today.minusDays(1) -> "Wczoraj"; else -> d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", PLL)).replaceFirstChar { it.uppercase() } }
+            + (w?.let { " · " + it.name } ?: ""), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
+        plan.notes[d]?.let { P("📌 $it", Gold, 12) }
+        Text(when { isDone -> "✓ Trening zrobiony"; w == null && ids.isEmpty() -> "Dzień wolny"; d.isBefore(today) && ids.none { Repo.sets(ctx, d, it).isNotEmpty() } -> "Trening opuszczony"; d.isAfter(today) -> "Zaplanowany" + (w?.time?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); else -> "Do zrobienia" },
+            fontSize = 12.sp, color = if (isDone) Up else Soft)
+        ids.forEach { id ->
+            val ex = Catalog.get(id); val sets = Repo.sets(ctx, d, id); val t = w?.ex?.firstOrNull { it.id == id }
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                ExIcon(id, 32.dp)
+                Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                    Text(ex?.name ?: id, fontSize = 13.sp, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (sets.isNotEmpty()) sets.joinToString(", ") { GymStats.label(it, ex?.kind ?: "w").replace(" kg", "") } else t?.let { "plan: ${it.s} × ${it.r}" } ?: "–", fontSize = 12.sp, color = if (sets.isNotEmpty()) Ink else Soft, maxLines = 2)
+                }
+            }
+        }
+        if (d == today && ids.isNotEmpty()) Text("▶ Otwórz trening", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).clickable { WorkoutNav.at.value = 0 })
     }
 }
 

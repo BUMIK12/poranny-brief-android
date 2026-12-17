@@ -569,33 +569,39 @@ fun RankingCard(changed: () -> Unit) {
     var share by remember { mutableStateOf(Store(ctx).profile()?.share ?: false) }
     var rows by remember { mutableStateOf<JSONArray?>(null) }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(share) { if (share) { Repo.syncGym(ctx); rows = Repo.ranking(ctx) } }
+    var ver by remember { mutableIntStateOf(0) }
+    LaunchedEffect(share, ver) { if (share) { rows = null; Repo.syncGym(ctx); rows = Repo.ranking(ctx) } }
     CardBox("Ranking znajomych", "level siły") {
         if (!share) {
-            P("Porównaj się z kumplami. Ranking liczy siłę względem masy ciała, więc lżejszy i cięższy mają równe szanse. Widać tylko imię, rangę, level, liczbę treningów i rekordów — bez ciężarów i wagi. Ranking widzą tylko osoby, które też dołączyły.", size = 13)
+            P("Porównaj się z kumplami. Ranking liczy siłę względem masy ciała, więc lżejszy i cięższy mają równe szanse. Widać tylko imię, rangę, level, liczbę treningów i rekordów — bez ciężarów i wagi. Widzisz w nim siebie i znajomych, którzy też dołączyli.", size = 13)
             Button(onClick = { busy = true; scope.launch { Repo.saveProfile(ctx, JSONObject().put("share_gym", true)); share = true; busy = false } }, enabled = !busy, modifier = Modifier.padding(top = 8.dp)) { Text("Dołącz do rankingu") }
             return@CardBox
         }
         val a = rows
         if (a == null) P("Ładuję…", Mute, 12)
-        else if (a.length() <= 1) P("Na razie jesteś tu sam. Ranking zapełni się, gdy koledzy też dołączą.", size = 13)
+        else if (a.length() <= 1) P("Na razie jesteś tu sam. Dodaj znajomych kodem powyżej — pojawią się tu, gdy też dołączą do rankingu.", size = 13)
         if (a != null) for (i in 0 until a.length()) {
             val o = a.getJSONObject(i); val st = o.optJSONObject("stats") ?: JSONObject(); val me = o.optBoolean("me")
             val lv = if (st.has("level") && !st.isNull("level")) st.optDouble("level") else null
             val elite = (lv ?: 0.0) >= 10
             Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
                 .background(if (elite) ELITE_BG else if (me) WineL.copy(alpha = .6f) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${i + 1}." }, fontSize = 18.sp, modifier = Modifier.width(34.dp))
-                Column(Modifier.weight(1f)) {
+                Text(when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${i + 1}." }, fontSize = 18.sp, modifier = Modifier.width(30.dp))
+                Avatar(o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, o.optString("name"), 40.dp, elite)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(o.optString("name").ifBlank { "Bez imienia" } + if (me) " (Ty)" else "", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (elite) ELITE_INK else Ink)
                     Text(st.optString("title", "Bez wyników") + (if (st.optBoolean("cali")) " · 🤸 Kalistenik" else "") + " · ${st.optInt("workouts30")} treningów / 30 dni · ${st.optInt("prs")} rekordów", fontSize = 11.sp, color = Soft)
                 }
                 LevelChip(lv)
             }
         }
-        Text("Ukryj mnie w rankingu", color = Mute, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp).clickable {
-            scope.launch { Repo.saveProfile(ctx, JSONObject().put("share_gym", false)); share = false; rows = null }
-        })
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Text("↻ Odśwież", color = Wine, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { ver++ })
+            Text("Ukryj mnie w rankingu", color = Mute, fontSize = 12.sp, modifier = Modifier.clickable {
+                scope.launch { Repo.saveProfile(ctx, JSONObject().put("share_gym", false)); share = false; rows = null }
+            })
+        }
+        P("Wyniki aktualizują się od razu po każdej serii — wystarczy odświeżyć.", Mute, 11)
     }
 }
 
