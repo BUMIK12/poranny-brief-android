@@ -335,7 +335,10 @@ object Repo {
                 if (shared.length() > 0) { val r = shared.getJSONObject(0); val d = r.getJSONObject("data"); d.keys().forEach { k -> merged.put(k, d.get(k)) }; day = r.getString("day") }
                 if (own.length() > 0) { val r = own.getJSONObject(0); val d = r.getJSONObject("data"); d.keys().forEach { k -> merged.put(k, d.get(k)) }; day = r.getString("day") }
                 // dane z profilu mają pierwszeństwo (np. własny egzamin)
-                s.profile()?.let { p -> if (p.has("exam") && p.exam?.optString("date")?.isNotBlank() == true) merged.put("exam", p.exam) else if (!p.has("exam")) merged.remove("exam") }
+                s.profile()?.let { p ->
+                    if (p.has("exam") && p.exam?.optString("date")?.isNotBlank() == true) merged.put("exam", p.exam)
+                    else if (!p.has("exam")) merged.remove("exam")
+                }
                 if (merged.length() > 0) { s.briefJson = merged.toString(); s.briefDay = day }
                 uploadStatsLocked(ctx, s)
                 s.lastSync = System.currentTimeMillis()
@@ -357,7 +360,11 @@ object Repo {
         changes.keys().forEach { k -> cur.put(k, changes.get(k)) }
         s.profileJson = cur.toString()
         // egzamin od razu w briefie
-        s.brief()?.let { b -> val p = Profile(cur); if (p.has("exam") && p.exam != null) b.put("exam", p.exam) else b.remove("exam"); s.briefJson = b.toString() }
+        s.brief()?.let { b ->
+            val p = Profile(cur)
+            if (p.has("exam") && p.exam != null) b.put("exam", p.exam) else b.remove("exam")
+            s.briefJson = b.toString()
+        }
         try {
             val uid = s.userId ?: JSONArray(withToken(s) { Supa.get(it, "profiles?select=user_id") }).getJSONObject(0).getString("user_id").also { s.userId = it }
             withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", changes.put("updated_at", Instant.now().toString())) }
