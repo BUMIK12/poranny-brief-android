@@ -117,7 +117,7 @@ fun MyProfileCard(changed: () -> Unit) {
         if (uri != null) { busy = true; msg = null
             scope.launch {
                 val jpg = withContext(Dispatchers.IO) { Avatars.prepare(ctx, uri) }
-                msg = if (jpg == null) "Nie udało się odczytać zdjęcia" else Repo.uploadAvatar(ctx, jpg)
+                msg = if (jpg == null) "Nie udało się odczytać tego zdjęcia — spróbuj innego" else Repo.uploadAvatar(ctx, jpg)
                 prof = Store(ctx).profile(); busy = false; changed()
             }
         }
@@ -207,6 +207,13 @@ fun FriendsCard(tick: Int) {
     Spacer(Modifier.height(12.dp))
     CardBox("Osoby w aplikacji", "zaproś jednym kliknięciem") {
         if (all == null) P("Ładuję…", Mute, 12)
+        else if (all.isEmpty()) {
+            P("Nikt poza Tobą nie ma jeszcze konta. Wyślij kolegom aplikację — gdy się zarejestrują, pojawią się tutaj i zaprosisz ich jednym kliknięciem.", size = 13)
+            Button(onClick = {
+                val t = "Ściągnij Poranny Brief i dołącz do mnie na siłce 💪\nhttps://github.com/${Updates.REPO}/releases/latest/download/PorannyBrief.apk\nZałóż konto (nick, e-mail, hasło) i zaproś mnie w Siłownia → Znajomi."
+                ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), "Wyślij aplikację"))
+            }, modifier = Modifier.padding(top = 8.dp), shape = RoundedCornerShape(12.dp)) { Text("Wyślij aplikację kolegom") }
+        }
         else if (others.isEmpty()) P("Wszyscy z aplikacji są już Twoimi znajomymi.", size = 13)
         others.forEach { o ->
             val code = o.optString("friend_code"); val sent = o.optString("status") == "sent"

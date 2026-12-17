@@ -413,7 +413,7 @@ object Repo {
             withToken(s) { Supa.uploadAvatar(it, uid, jpg) }
             val url = "${Supa.URL}/storage/v1/object/public/avatars/$uid/avatar.jpg?v=${System.currentTimeMillis() / 1000}"
             saveProfile(ctx, JSONObject().put("avatar_url", url))
-        } catch (e: Exception) { "Nie udało się wysłać zdjęcia" }
+        } catch (e: Exception) { "Nie udało się wysłać zdjęcia: " + (e.message ?: e.javaClass.simpleName).take(120) }
     }
 
     suspend fun ranking(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {

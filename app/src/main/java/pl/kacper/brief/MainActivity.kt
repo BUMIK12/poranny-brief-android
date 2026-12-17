@@ -193,11 +193,11 @@ fun LoginScreen(onDone: () -> Unit) {
         Spacer(Modifier.height(40.dp))
         Text("PORANNY BRIEF", color = pal.onBg, letterSpacing = 5.sp, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         Text(if (register) "Załóż konto" else "Zaloguj się", color = pal.onBg, fontSize = 34.sp, fontWeight = FontWeight.Bold, style = headShadow())
-        Text(if (register) "Potrzebujesz kodu zaproszenia od Kacpra." else "Twoje dane, Twój plan, Twoje wyniki.", color = pal.onBg.copy(alpha = .85f), fontSize = 14.sp)
+        Text(if (register) "Wpisz nick, e-mail i hasło — i gotowe." else "Twoje dane, Twój plan, Twoje wyniki.", color = pal.onBg.copy(alpha = .85f), fontSize = 14.sp)
         Spacer(Modifier.height(20.dp))
         Glass {
             if (register) {
-                OutlinedTextField(name, { name = it.take(30) }, label = { Text("Imię") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it.take(20) }, label = { Text("Nick") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
             }
             OutlinedTextField(email, { email = it.trim() }, label = { Text("E-mail") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -205,10 +205,6 @@ fun LoginScreen(onDone: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(pass, { pass = it }, label = { Text(if (register) "Hasło (min. 8 znaków)" else "Hasło") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            if (register) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(code, { code = it.uppercase().take(20) }, label = { Text("Kod zaproszenia") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
             err?.let { Text(it, color = Down, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
             Spacer(Modifier.height(14.dp))
             Button(
@@ -222,11 +218,11 @@ fun LoginScreen(onDone: () -> Unit) {
                         busy = false
                     }
                 },
-                enabled = !busy && email.isNotBlank() && pass.isNotBlank() && (!register || (code.isNotBlank() && name.isNotBlank() && pass.length >= 8)),
+                enabled = !busy && email.isNotBlank() && pass.isNotBlank() && (!register || (name.trim().length >= 2 && pass.length >= 8)),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (busy) "Chwila…" else if (register) "Załóż konto" else "Zaloguj") }
             TextButton(onClick = { register = !register; err = null }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (register) "Mam już konto — zaloguj" else "Mam kod zaproszenia — załóż konto")
+                Text(if (register) "Mam już konto — zaloguj" else "Nie masz konta? Załóż je")
             }
         }
     }
@@ -314,7 +310,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
             HeadButton("gear") { showSettings = true }
         }
         Text(
-            "Motyw: " + when (theme) { "dark" -> "ciemny"; "light" -> "jasny"; else -> "jak w telefonie" } + " · dane z " + (brief?.optString("asOf") ?: "–"),
+            "Motyw: " + when (theme) { "dark" -> "ciemny"; "light" -> "jasny"; else -> "jak w telefonie" } + " · dane z " + (brief?.optString("asOf") ?: "–") + " · v" + (runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"),
             color = pal.onBg.copy(alpha = .75f), fontSize = 11.sp, style = headShadow(), modifier = Modifier.padding(start = 20.dp, bottom = 4.dp)
         )
         val b = brief
