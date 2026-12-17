@@ -150,8 +150,8 @@ class Store(ctx: Context) {
         get() = p.getString("rt", null)
         set(v) { p.edit().putString("rt", v).apply() }
     var expiresAt: Long
-        get() = p.getLong("exp", 0)
-        set(v) { p.edit().putLong("exp", v).apply() }
+        get() = runCatching { p.getLong("tok_exp", 0) }.getOrDefault(0)
+        set(v) { p.edit().putLong("tok_exp", v).apply() }
     var userId: String?
         get() = p.getString("uid", null)
         set(v) { p.edit().putString("uid", v).apply() }
@@ -168,7 +168,7 @@ class Store(ctx: Context) {
         get() = p.getString("profile", null)
         set(v) { p.edit().putString("profile", v).apply() }
     var lastSync: Long
-        get() = p.getLong("sync", 0)
+        get() = runCatching { p.getLong("sync", 0) }.getOrDefault(0)
         set(v) { p.edit().putLong("sync", v).apply() }
     var lastError: String?
         get() = p.getString("err", null)
