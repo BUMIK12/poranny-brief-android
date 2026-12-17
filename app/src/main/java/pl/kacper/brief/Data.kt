@@ -337,7 +337,7 @@ object Repo {
                 // dane z profilu mają pierwszeństwo (np. własny egzamin)
                 s.profile()?.let { p ->
                     if (p.has("exam") && p.exam?.optString("date")?.isNotBlank() == true) merged.put("exam", p.exam)
-                    else if (!p.has("exam")) merged.remove("exam")
+                    else if (!p.has("exam")) merged.remove("exam") else Unit
                 }
                 if (merged.length() > 0) { s.briefJson = merged.toString(); s.briefDay = day }
                 uploadStatsLocked(ctx, s)
