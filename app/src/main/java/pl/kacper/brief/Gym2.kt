@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -288,7 +292,42 @@ fun LazyListScope.gymRanking(changed: () -> Unit) {
 fun todayIds(ctx: Context, day: LocalDate): Pair<Workout?, List<String>> {
     val w = GymPlan.get(ctx).workoutFor(day)
     val extras = Repo.extras(ctx, day)
-    return w to ((w?.ex?.map { it.id } ?: emptyList()) + extras.filter { e -> w?.ex?.none { it.id == e } ?: true })
+    val hide = Repo.hidden(ctx, day).toSet()
+    return w to ((w?.ex?.map { it.id }?.filter { it !in hide } ?: emptyList()) + extras.filter { e -> w?.ex?.none { it.id == e } ?: true }).distinct()
+}
+
+/** Pasek zaznaczania: liczba zaznaczonych, anuluj i usuń. */
+@Composable
+fun SelectionBar(n: Int, onCancel: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(Down.copy(alpha = .12f)).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Zaznaczone: $n", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink, modifier = Modifier.weight(1f))
+        Text("Anuluj", color = Soft, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onCancel() }.padding(8.dp))
+        Text("🗑 Usuń", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Down).clickable(enabled = n > 0) { onDelete() }.padding(horizontal = 12.dp, vertical = 8.dp))
+    }
+}
+
+/** Wiersz ćwiczenia z zaznaczaniem przez przytrzymanie. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ExRow(id: String, day: LocalDate, target: Exercise?, selecting: Boolean, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val ex = Catalog.get(id); val sets = Repo.sets(ctx, day, id)
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
+        .background(if (selected) Down.copy(alpha = .16f) else Color.Transparent)
+        .combinedClickable(onClick = onClick, onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onLong() })
+        .padding(vertical = 4.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (selecting) Text(if (selected) "☑" else "☐", fontSize = 20.sp, color = if (selected) Down else Mute, modifier = Modifier.padding(end = 6.dp))
+        ExIcon(id, 40.dp)
+        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(ex?.name ?: id, fontSize = 14.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Text(if (sets.isNotEmpty()) sets.joinToString(", ") { GymStats.label(it, ex?.kind ?: "w").replace(" kg", "") } else listOfNotNull(target?.let { "${it.s} × ${it.r}" }, muscleHint(ex).ifBlank { null }).joinToString(" · "),
+                fontSize = 11.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!selecting) Text(if (sets.isNotEmpty()) "✓" else "›", color = if (sets.isNotEmpty()) Up else Mute, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
@@ -301,37 +340,37 @@ fun GymWorkoutCard(changed: () -> Unit, compactTitle: Boolean = false) {
     val done = remember(ver) { Repo.isDone(ctx, today) }
     val logged = remember(ver) { ids.count { Repo.sets(ctx, today, it).isNotEmpty() } }
     var picking by remember { mutableStateOf(false) }
+    var sel by remember { mutableStateOf(setOf<String>()) }
     CardBox(if (compactTitle) "Siłownia" else "Trening na dziś", if (ids.isNotEmpty()) "$logged/${ids.size} ćwiczeń" else null) {
         B(when { w != null -> (if (done) "✓ " else "") + w.name; ids.isNotEmpty() -> "Dodatkowy trening"; else -> "Dziś odpoczynek" }, 20)
         if (w != null) P(w.focus + (if (w.time.isNotBlank()) " · " + w.time else ""), size = 13)
         else plan.next(today.plusDays(1))?.let { (d, nw) -> P("Następny: " + d.format(DateTimeFormatter.ofPattern("EEEE d.MM", PLG)) + " – " + nw.name, size = 13) }
         plan.notes[today]?.let { P("📌 $it", Gold, 12) }
-        if (ids.isNotEmpty()) {
+        if (sel.isNotEmpty()) { Spacer(Modifier.height(8.dp)); SelectionBar(sel.size, { sel = emptySet() }) { Repo.removeFromDay(ctx, today, sel); sel = emptySet(); ver++; changed() } }
+        val hiddenN = remember(ver) { Repo.hidden(ctx, today).size }
+        if (ids.isNotEmpty() && sel.isEmpty()) {
             Spacer(Modifier.height(10.dp))
             Button(
                 onClick = { WorkoutNav.at.value = ids.indexOfFirst { Repo.sets(ctx, today, it).isEmpty() }.coerceAtLeast(0) },
                 colors = if (done) ButtonDefaults.buttonColors(containerColor = Up.copy(alpha = .15f), contentColor = Up) else ButtonDefaults.buttonColors(),
                 modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)
             ) { Text(if (done) "✓ Trening zrobiony — otwórz" else if (logged > 0) "▶  Kontynuuj trening" else "▶  Rozpocznij trening", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        }
+        if (ids.isNotEmpty()) {
             ids.forEachIndexed { i, id ->
-                val ex = Catalog.get(id); val sets = Repo.sets(ctx, today, id); val target = w?.ex?.firstOrNull { it.id == id }
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).clickable { WorkoutNav.at.value = i }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ExIcon(id, 40.dp)
-                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                        Text(ex?.name ?: id, fontSize = 14.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                        Text(if (sets.isNotEmpty()) sets.joinToString(", ") { GymStats.label(it, ex?.kind ?: "w").replace(" kg", "") } else listOfNotNull(target?.let { "${it.s} × ${it.r}" }, muscleHint(ex).ifBlank { null }).joinToString(" · "),
-                            fontSize = 11.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(if (sets.isNotEmpty()) "✓" else "›", color = if (sets.isNotEmpty()) Up else Mute, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                }
+                ExRow(id, today, w?.ex?.firstOrNull { it.id == id }, sel.isNotEmpty(), id in sel,
+                    onClick = { if (sel.isNotEmpty()) sel = if (id in sel) sel - id else sel + id else WorkoutNav.at.value = i },
+                    onLong = { sel = if (id in sel) sel - id else sel + id })
             }
+            if (sel.isEmpty()) Text("Przytrzymaj ćwiczenie, żeby je zaznaczyć i usunąć", fontSize = 11.sp, color = Mute, modifier = Modifier.padding(top = 6.dp))
         }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(if (ids.isEmpty()) "+ Dodatkowy trening" else "+ Dodaj ćwiczenie", color = Wine, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.clickable { picking = true })
             if (ids.isNotEmpty()) Text(if (done) "Cofnij „zrobiony”" else "Oznacz jako zrobiony", color = Mute, fontSize = 13.sp, modifier = Modifier.clickable { Repo.setDone(ctx, today, !done); ver++; changed() })
         }
+        if (hiddenN > 0) Text("↺ Przywróć usunięte z planu ($hiddenN)", color = Mute, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).clickable { Repo.setHidden(ctx, today, emptyList()); ver++; changed() })
     }
-    if (picking) ExercisePicker(onDismiss = { picking = false }, onPick = { id -> Repo.setExtras(ctx, today, (Repo.extras(ctx, today) + id).distinct()); picking = false; ver++; changed() })
+    if (picking) ExercisePicker(onDismiss = { picking = false }, onPick = { id -> Repo.addToDay(ctx, today, id); picking = false; ver++; changed() })
 }
 
 /* ---------- pasek konta z rangami ---------- */

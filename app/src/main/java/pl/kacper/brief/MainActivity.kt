@@ -1,5 +1,11 @@
 package pl.kacper.brief
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -808,20 +814,45 @@ fun fmtKg(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else St
 fun GymCalendarCard() {
     val ctx = LocalContext.current
     val pal = LocalPal.current
-    val plan = remember { GymPlan.get(ctx) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var ver by remember { mutableIntStateOf(0) }
+    val plan = remember(ver) { GymPlan.get(ctx) }
     val today = LocalDate.now()
-    val done = Repo.doneDays(ctx)
-    val logged = remember { Repo.history(ctx).values.flatMap { l -> l.map { it.first } }.toSet() }
+    val done = remember(ver) { Repo.doneDays(ctx) }
+    val logged = remember(ver) { Repo.history(ctx).values.flatMap { l -> l.map { it.first } }.toSet() }
     var shift by remember { mutableIntStateOf(0) }
     var sel by remember { mutableStateOf(today) }
+    var moving by remember { mutableStateOf<LocalDate?>(null) }   // przenoszony trening
+    var hover by remember { mutableStateOf<LocalDate?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val bounds = remember { HashMap<LocalDate, androidx.compose.ui.geometry.Rect>() }
     if (plan.isEmpty && done.isEmpty() && logged.isEmpty()) return
     val mon = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).plusWeeks(shift.toLong() - 1)
-    CardBox("Kalendarz treningów", "dotknij dnia") {
+    fun canMove(d: LocalDate) = !d.isBefore(today) && plan.workoutFor(d) != null && d !in done
+    fun drop(from: LocalDate, to: LocalDate) {
+        if (to == from) return
+        if (to.isBefore(today)) { msg = "Nie da się przenieść treningu na dzień, który już minął"; return }
+        if (to in done) { msg = "Ten dzień ma już zrobiony trening"; return }
+        scope.launch {
+            val n1 = plan.workoutFor(from)?.name; val n2 = plan.workoutFor(to)?.name
+            val err = Repo.moveWorkout(ctx, from, to)
+            msg = err ?: (n1 + " → " + to.format(DateTimeFormatter.ofPattern("EEEE d.MM", PLL)) + (n2?.let { " (zamiana z: $it)" } ?: ""))
+            sel = to; ver++; Repo.syncGym(ctx)
+        }
+    }
+    CardBox("Kalendarz treningów", if (moving != null) "wybierz nowy dzień" else "przytrzymaj, by przenieść") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("‹", fontSize = 22.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { shift -= 3 }.padding(horizontal = 10.dp))
             Text(mon.format(DateTimeFormatter.ofPattern("d.MM")) + " – " + mon.plusDays(20).format(DateTimeFormatter.ofPattern("d.MM")), fontSize = 13.sp, color = Soft, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             if (shift != 0) Text("dziś", fontSize = 12.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { shift = 0; sel = today }.padding(horizontal = 8.dp))
             Text("›", fontSize = 22.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { shift += 3 }.padding(horizontal = 10.dp))
+        }
+        moving?.let { m ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(Gold.copy(alpha = .18f)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Przenosisz: " + (plan.workoutFor(m)?.name ?: "") + " — dotknij nowego dnia", fontSize = 13.sp, color = Ink, modifier = Modifier.weight(1f))
+                Text("Anuluj", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { moving = null; hover = null })
+            }
         }
         Row { listOf("pn", "wt", "śr", "cz", "pt", "sb", "nd").forEach { Text(it, fontSize = 11.sp, color = Mute, modifier = Modifier.weight(1f), textAlign = TextAlign.Center) } }
         for (wk in 0 until 3) {
@@ -829,12 +860,34 @@ fun GymCalendarCard() {
                 for (i in 0 until 7) {
                     val d = mon.plusDays((wk * 7 + i).toLong())
                     val w = plan.workoutFor(d); val isDone = d in done || (w == null && d in logged); val note = plan.notes[d]
-                    val bg = when { isDone -> Up.copy(alpha = .18f); w == null -> (if (pal.dark) Color(0x0DFFFFFF) else Color(0x59FFFFFF)); d.isBefore(today) -> Down.copy(alpha = .10f); else -> WineL }
+                    val bg = when { d == moving -> Gold.copy(alpha = .35f); d == hover && moving != null -> Gold.copy(alpha = .22f); isDone -> Up.copy(alpha = .18f); w == null -> (if (pal.dark) Color(0x0DFFFFFF) else Color(0x59FFFFFF)); d.isBefore(today) -> Down.copy(alpha = .10f); else -> WineL }
                     val fg = when { isDone -> Up; w == null -> Mute; d.isBefore(today) -> Down; else -> Wine }
                     Column(
-                        Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(bg)
-                            .then(when { d == sel -> Modifier.border(2.dp, Ink, RoundedCornerShape(10.dp)); d == today -> Modifier.border(2.dp, Wine2, RoundedCornerShape(10.dp)); note != null -> Modifier.border(1.dp, Gold, RoundedCornerShape(10.dp)); else -> Modifier })
-                            .clickable { sel = d }.padding(vertical = 5.dp),
+                        Modifier.weight(1f).heightIn(min = 48.dp)
+                            .onGloballyPositioned { bounds[d] = it.boundsInRoot() }
+                            .clip(RoundedCornerShape(10.dp)).background(bg)
+                            .then(when { d == hover && moving != null -> Modifier.border(2.dp, Gold, RoundedCornerShape(10.dp)); d == sel -> Modifier.border(2.dp, Ink, RoundedCornerShape(10.dp)); d == today -> Modifier.border(2.dp, Wine2, RoundedCornerShape(10.dp)); note != null -> Modifier.border(1.dp, Gold, RoundedCornerShape(10.dp)); else -> Modifier })
+                            .pointerInput(d, ver, shift) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        if (canMove(d)) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); moving = d; hover = d; msg = null }
+                                        else msg = if (plan.workoutFor(d) == null) "Tego dnia nie ma treningu do przeniesienia" else "Można przenosić tylko treningi od dziś w przód, jeszcze nie zrobione"
+                                    },
+                                    onDrag = { change, _ ->
+                                        if (moving == d) {
+                                            val o = bounds[d]?.topLeft ?: return@detectDragGesturesAfterLongPress
+                                            val p = o + change.position
+                                            hover = bounds.entries.firstOrNull { it.value.contains(p) }?.key ?: hover
+                                        }
+                                    },
+                                    onDragEnd = { val m = moving; val h = hover; if (m == d && h != null && h != d) { moving = null; hover = null; drop(m, h) } },
+                                    onDragCancel = { }
+                                )
+                            }
+                            .clickable {
+                                val m = moving
+                                if (m != null) { moving = null; hover = null; if (d != m) drop(m, d) } else sel = d
+                            }.padding(vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(d.dayOfMonth.toString(), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
@@ -844,39 +897,42 @@ fun GymCalendarCard() {
                 }
             }
         }
+        msg?.let { P(it, if (it.contains("→")) Up else Down, 12) }
         val wkStart = GymStats.weekOf(today); var pl = 0; var got = 0
         for (i in 0 until 7) { val d = wkStart.plusDays(i.toLong()); if (plan.workoutFor(d) != null) { pl++; if (d in done) got++ } }
         Text("Ten tydzień: $got / $pl · razem ${done.size}", fontSize = 13.sp, color = Soft, modifier = Modifier.padding(top = 10.dp))
-        GymDayDetail(sel)
+        P("Przytrzymaj zaplanowany trening i przeciągnij go na inny dzień — albo przytrzymaj, puść i dotknij nowego dnia.", Mute, 11)
+        key(sel, ver) { GymDayDetail(sel) { ver++ } }
     }
 }
 
-/** Co było (albo będzie) danego dnia: plan, zapisane serie, notatka. */
+/** Co było (albo będzie) danego dnia: plan, zapisane serie, notatka. Przytrzymanie ćwiczenia zaznacza je do usunięcia. */
 @Composable
-fun GymDayDetail(d: LocalDate) {
+fun GymDayDetail(d: LocalDate, onChanged: () -> Unit = {}) {
     val ctx = LocalContext.current
     val today = LocalDate.now()
+    var ver by remember { mutableIntStateOf(0) }
+    var sel by remember { mutableStateOf(setOf<String>()) }
     val plan = remember { GymPlan.get(ctx) }
     val w = plan.workoutFor(d)
-    val ids = ((w?.ex?.map { it.id } ?: emptyList()) + Repo.extras(ctx, d) + Repo.history(ctx).filter { (_, l) -> l.any { it.first == d } }.keys).distinct()
+    val hide = remember(ver) { Repo.hidden(ctx, d).toSet() }
+    val ids = remember(ver) { ((w?.ex?.map { it.id }?.filter { it !in hide } ?: emptyList()) + Repo.extras(ctx, d) + Repo.history(ctx).filter { (_, l) -> l.any { it.first == d } }.keys).distinct() }
     val isDone = Repo.isDone(ctx, d)
+    val editable = !d.isBefore(today)
     Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(WineL.copy(alpha = if (LocalPal.current.dark) .18f else .45f)).padding(12.dp)) {
         Text(when (d) { today -> "Dziś"; today.plusDays(1) -> "Jutro"; today.minusDays(1) -> "Wczoraj"; else -> d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", PLL)).replaceFirstChar { it.uppercase() } }
             + (w?.let { " · " + it.name } ?: ""), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
         plan.notes[d]?.let { P("📌 $it", Gold, 12) }
         Text(when { isDone -> "✓ Trening zrobiony"; w == null && ids.isEmpty() -> "Dzień wolny"; d.isBefore(today) && ids.none { Repo.sets(ctx, d, it).isNotEmpty() } -> "Trening opuszczony"; d.isAfter(today) -> "Zaplanowany" + (w?.time?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""); else -> "Do zrobienia" },
             fontSize = 12.sp, color = if (isDone) Up else Soft)
-        ids.forEach { id ->
-            val ex = Catalog.get(id); val sets = Repo.sets(ctx, d, id); val t = w?.ex?.firstOrNull { it.id == id }
-            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                ExIcon(id, 32.dp)
-                Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                    Text(ex?.name ?: id, fontSize = 13.sp, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (sets.isNotEmpty()) sets.joinToString(", ") { GymStats.label(it, ex?.kind ?: "w").replace(" kg", "") } else t?.let { "plan: ${it.s} × ${it.r}" } ?: "–", fontSize = 12.sp, color = if (sets.isNotEmpty()) Ink else Soft, maxLines = 2)
-                }
-            }
+        if (sel.isNotEmpty()) { Spacer(Modifier.height(6.dp)); SelectionBar(sel.size, { sel = emptySet() }) { Repo.removeFromDay(ctx, d, sel); sel = emptySet(); ver++; onChanged() } }
+        ids.forEachIndexed { i, id ->
+            ExRow(id, d, w?.ex?.firstOrNull { it.id == id }, sel.isNotEmpty(), id in sel,
+                onClick = { if (sel.isNotEmpty()) sel = if (id in sel) sel - id else sel + id else if (d == today) WorkoutNav.at.value = i },
+                onLong = { if (editable) sel = if (id in sel) sel - id else sel + id })
         }
-        if (d == today && ids.isNotEmpty()) Text("▶ Otwórz trening", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).clickable { WorkoutNav.at.value = 0 })
+        if (editable && hide.isNotEmpty()) Text("↺ Przywróć usunięte z planu (${hide.size})", color = Mute, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp).clickable { Repo.setHidden(ctx, d, emptyList()); ver++; onChanged() })
+        if (d == today && ids.isNotEmpty() && sel.isEmpty()) Text("▶ Otwórz trening", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).clickable { WorkoutNav.at.value = 0 })
     }
 }
 

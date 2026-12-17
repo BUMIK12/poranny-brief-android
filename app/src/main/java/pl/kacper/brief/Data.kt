@@ -517,6 +517,45 @@ object Repo {
     fun setExtras(ctx: Context, day: LocalDate, ids: List<String>) =
         put(ctx, day, "_extra", if (ids.isEmpty()) null else JSONObject().put("ids", JSONArray(ids)))
 
+    /** Ćwiczenia z planu usunięte na dany dzień. */
+    fun hidden(ctx: Context, day: LocalDate): List<String> =
+        data(ctx, day, "_hide")?.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+    fun setHidden(ctx: Context, day: LocalDate, ids: List<String>) =
+        put(ctx, day, "_hide", if (ids.isEmpty()) null else JSONObject().put("ids", JSONArray(ids)))
+
+    fun addToDay(ctx: Context, day: LocalDate, id: String) {
+        if (id in hidden(ctx, day)) setHidden(ctx, day, hidden(ctx, day) - id)
+        if (GymPlan.get(ctx).workoutFor(day)?.ex?.any { it.id == id } != true) setExtras(ctx, day, (extras(ctx, day) + id).distinct())
+    }
+
+    /** Usuwa ćwiczenia z treningu danego dnia (razem z zapisanymi seriami). */
+    fun removeFromDay(ctx: Context, day: LocalDate, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        setExtras(ctx, day, extras(ctx, day).filter { it !in ids })
+        setHidden(ctx, day, (hidden(ctx, day) + ids).distinct())
+        ids.forEach { if (sets(ctx, day, it).isNotEmpty()) setSets(ctx, day, it, emptyList()) }
+    }
+
+    /** Przenosi zaplanowany trening na inny dzień (jeśli tam też jest trening — zamienia je miejscami). */
+    suspend fun moveWorkout(ctx: Context, from: LocalDate, to: LocalDate): String? {
+        val plan = GymPlan.get(ctx)
+        val wFrom = plan.workoutFor(from) ?: return "Tego dnia nie ma treningu do przeniesienia"
+        val wTo = plan.workoutFor(to)
+        val gym = JSONObject((Store(ctx).profile()?.gym ?: JSONObject()).toString())
+        val sch = when (val x = gym.opt("schedule")) {
+            is JSONObject -> x
+            is JSONArray -> JSONObject().also { o -> for (i in 0 until x.length()) x.optJSONObject(i)?.let { e -> o.put(e.optString("date"), e.optString("w")) } }
+            else -> JSONObject()
+        }
+        sch.put(from.toString(), wTo?.id ?: ""); sch.put(to.toString(), wFrom.id)
+        if (from.isBefore(plan.start)) gym.put("start", from.toString())
+        gym.put("schedule", sch)
+        // dodatki i usunięcia jadą razem z treningiem
+        val exF = extras(ctx, from); val exT = extras(ctx, to); val hF = hidden(ctx, from); val hT = hidden(ctx, to)
+        setExtras(ctx, to, exF); setExtras(ctx, from, exT); setHidden(ctx, to, hF); setHidden(ctx, from, hT)
+        return saveProfile(ctx, JSONObject().put("gym", gym))
+    }
+
     /** Ostatnie serie przed danym dniem (do podpowiedzi „Ostatnio”). */
     fun lastBefore(ctx: Context, day: LocalDate, ex: String): Pair<LocalDate, List<SetE>>? {
         val log = Store(ctx).gymLog(); var best: Pair<LocalDate, List<SetE>>? = null

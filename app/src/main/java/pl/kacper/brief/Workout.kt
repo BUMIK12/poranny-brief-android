@@ -129,7 +129,7 @@ fun WorkoutScreen(startAt: Int, onClose: () -> Unit) {
         Text("+ Dodaj ćwiczenie do dzisiejszego treningu", color = Wine, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp).clickable { picking = true })
     }
     if (picking) ExercisePicker(onDismiss = { picking = false }, onPick = { nid ->
-        Repo.setExtras(ctx, today, (Repo.extras(ctx, today) + nid).distinct()); picking = false; ver++
+        Repo.addToDay(ctx, today, nid); picking = false; ver++
         idx = todayIds(ctx, today).second.indexOf(nid).coerceAtLeast(0)
     })
 }
