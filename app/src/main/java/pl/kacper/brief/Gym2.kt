@@ -302,13 +302,13 @@ fun GymWorkoutCard(changed: () -> Unit, compactTitle: Boolean = false) {
             ids.forEachIndexed { i, id ->
                 val ex = Catalog.get(id); val sets = Repo.sets(ctx, today, id); val target = w?.ex?.firstOrNull { it.id == id }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).clickable { WorkoutNav.at.value = i }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (sets.isNotEmpty()) "✓" else "${i + 1}", color = if (sets.isNotEmpty()) Up else Mute, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp), textAlign = TextAlign.Center)
-                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
+                    ExIcon(id, 40.dp)
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
                         Text(ex?.name ?: id, fontSize = 14.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                         Text(if (sets.isNotEmpty()) sets.joinToString(", ") { GymStats.label(it, ex?.kind ?: "w").replace(" kg", "") } else listOfNotNull(target?.let { "${it.s} × ${it.r}" }, muscleHint(ex).ifBlank { null }).joinToString(" · "),
                             fontSize = 11.sp, color = Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("›", color = Mute, fontSize = 20.sp)
+                    Text(if (sets.isNotEmpty()) "✓" else "›", color = if (sets.isNotEmpty()) Up else Mute, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -388,15 +388,15 @@ fun KeyLiftsCard(tick: Int, changed: () -> Unit) {
             val elite = (l?.level ?: 0.0) >= 10
             Column(Modifier.padding(vertical = 5.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (elite) ELITE_BG else Color.Transparent).padding(if (elite) 8.dp else 0.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("★ ", color = Gold, fontSize = 14.sp)
-                    Text(ex?.name ?: id, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (elite) ELITE_INK else Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ExIcon(id, 36.dp, elite)
+                    Text(ex?.name ?: id, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (elite) ELITE_INK else Ink, modifier = Modifier.weight(1f).padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     LevelChip(l?.level, if (l != null) GymStats.eliteOver(ex, l.value) else 0)
                 }
                 if (l != null) {
-                    LevelBar(l.level, Modifier.padding(start = 18.dp, top = 5.dp).fillMaxWidth())
-                    Row(Modifier.padding(start = 18.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) { CmpArrow(l.cmp) }
-                    Text("najlepiej: " + l.bestLabel, fontSize = 11.sp, color = Soft, modifier = Modifier.padding(start = 18.dp))
-                } else Text("Brak wyników — zrób serię w trybie treningu.", fontSize = 11.sp, color = Mute, modifier = Modifier.padding(start = 18.dp))
+                    LevelBar(l.level, Modifier.padding(start = 46.dp, top = 5.dp).fillMaxWidth())
+                    Row(Modifier.padding(start = 46.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) { CmpArrow(l.cmp) }
+                    Text("najlepiej: " + l.bestLabel, fontSize = 11.sp, color = Soft, modifier = Modifier.padding(start = 46.dp))
+                } else Text("Brak wyników — zrób serię w trybie treningu.", fontSize = 11.sp, color = Mute, modifier = Modifier.padding(start = 46.dp))
             }
         }
         Text(if (keys.isEmpty()) "Wybierz ćwiczenia" else "Zmień kluczowe ćwiczenia", color = Wine, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
@@ -418,7 +418,7 @@ private val REGIONS: List<Region> = run {
         listOf(Region(m, back, Rect(l, t, rr, b), oval), Region(m, back, Rect(1f - rr, t, 1f - l, b), oval))
     pair("fdelt", false, .21f, .145f, .33f, .225f, true) + pair("sdelt", false, .16f, .16f, .22f, .245f, true) +
         pair("chest", false, .335f, .17f, .495f, .285f) + pair("bi", false, .18f, .245f, .28f, .38f, true) +
-        pair("fore", false, .13f, .43f, .24f, .6f, true) + listOf(Region("abs", false, Rect(.4f, .3f, .6f, .49f))) +
+        pair("fore", false, .13f, .43f, .24f, .6f, true) + listOf(Region("abs", false, Rect(.4f, .3f, .6f, .49f))) + pair("obl", false, .325f, .31f, .395f, .5f) +
         pair("quads", false, .325f, .54f, .485f, .75f, true) + pair("calves", false, .345f, .79f, .465f, .93f, true) +
         listOf(Region("traps", true, Rect(.37f, .13f, .63f, .25f))) + pair("rdelt", true, .21f, .15f, .33f, .225f, true) +
         pair("sdelt", true, .16f, .16f, .22f, .245f, true) + pair("lats", true, .31f, .25f, .45f, .42f) +
@@ -489,7 +489,8 @@ fun MuscleMapCard(tick: Int) {
                 Text("Najmocniej pracuje w:", fontSize = 12.sp, color = Soft, modifier = Modifier.padding(top = 6.dp))
                 Catalog.all.filter { (it.mus[m] ?: 0.0) >= .2 && it.cat != "Cardio" }.sortedByDescending { it.mus[m] }.take(6).forEach { e ->
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(Math.round((e.mus[m] ?: 0.0) * 100).toString() + "%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Wine, modifier = Modifier.width(40.dp))
+                        ExIcon(e.id, 30.dp)
+                        Text(Math.round((e.mus[m] ?: 0.0) * 100).toString() + "%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Wine, modifier = Modifier.padding(start = 8.dp).width(40.dp))
                         Text(e.name, fontSize = 13.sp, color = Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         lifts[e.id]?.let { LevelChip(it.level, GymStats.eliteOver(e, it.value), small = true) }
                     }
@@ -525,7 +526,8 @@ fun AllLiftsCard(tick: Int) {
                     Column(Modifier.padding(start = 10.dp, bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (elite) ELITE_BG else Color.Transparent)
                         .clickable { openEx = if (openEx == l.id) null else l.id }.padding(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(l.ex?.name ?: l.id, fontSize = 13.sp, color = if (elite) ELITE_INK else Ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            ExIcon(l.id, 32.dp, elite)
+                            Text(l.ex?.name ?: l.id, fontSize = 13.sp, color = if (elite) ELITE_INK else Ink, modifier = Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             LevelChip(l.level, GymStats.eliteOver(l.ex, l.value), small = true)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
@@ -625,8 +627,9 @@ fun ExercisePicker(initial: List<String> = emptyList(), max: Int = 1, onDismiss:
                             if (max <= 1) onPick?.invoke(e.id)
                             else sel = if (on) sel - e.id else if (sel.size < max) sel + e.id else sel
                         }.padding(vertical = 8.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (max > 1) Text(if (on) "★" else "☆", color = if (on) Gold else Mute, fontSize = 18.sp, modifier = Modifier.width(28.dp))
-                            Column(Modifier.weight(1f)) {
+                            if (max > 1) Text(if (on) "★" else "☆", color = if (on) Gold else Mute, fontSize = 18.sp, modifier = Modifier.width(26.dp))
+                            ExIcon(e.id, 36.dp)
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                 Text(e.name, fontSize = 14.sp, color = Ink)
                                 Text(muscleHint(e) + when (e.kind) { "bw" -> " · masa ciała"; "t" -> " · na czas"; else -> "" }, fontSize = 11.sp, color = Mute)
                             }

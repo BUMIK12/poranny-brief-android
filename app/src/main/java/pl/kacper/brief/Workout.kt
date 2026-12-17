@@ -153,7 +153,10 @@ private fun ExercisePane(id: String, target: Exercise?, today: LocalDate, ver: I
     val stepKg = ex?.step?.takeIf { it > 0 && kind == "w" } ?: 2.5
 
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(ex?.name ?: id, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ink, lineHeight = 30.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ExIcon(id, 72.dp, (lift?.level ?: 0.0) >= 10)
+            Text(ex?.name ?: id, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink, lineHeight = 28.sp, modifier = Modifier.padding(start = 14.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
             Text(listOfNotNull(target?.let { "${it.s} × ${it.r}" }, target?.rest?.let { "przerwa $it" }, ex?.cat).joinToString(" · "), fontSize = 13.sp, color = Soft, modifier = Modifier.weight(1f))
             LevelChip(lift?.level, lift?.let { GymStats.eliteOver(ex, it.value) } ?: 0)
