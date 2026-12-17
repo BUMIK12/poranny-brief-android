@@ -149,8 +149,8 @@ private fun ExercisePane(id: String, target: Exercise?, today: LocalDate, ver: I
     // wartości startowe kolejnej serii: poprzednia seria dziś > ta sama seria ostatnio > ostatnia
     val seed = sets.lastOrNull() ?: last?.second?.getOrNull(n) ?: last?.second?.lastOrNull()
     var kg by remember(id, n) { mutableDoubleStateOf((seed?.kg ?: 0.0).let { if (n == 0 && progress && lastTopKg != null) lastTopKg + ex!!.step.coerceAtLeast(2.5) else it }) }
-    var reps by remember(id, n) { mutableIntStateOf(seed?.r ?: low ?: if (kind == "t") 30 else 8) }
-    val stepKg = ex?.step?.takeIf { it > 0 && kind == "w" } ?: 2.5
+    var reps by remember(id, n) { mutableIntStateOf(seed?.r ?: low ?: when (kind) { "t", "sk" -> 10; "carry" -> 30; else -> 8 }) }
+    val stepKg = ex?.step?.takeIf { it > 0 && (kind == "w" || kind == "carry") } ?: 2.5
 
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -185,14 +185,23 @@ private fun ExercisePane(id: String, target: Exercise?, today: LocalDate, ver: I
         /* bieżąca seria */
         Column(Modifier.padding(top = 14.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(LocalPal.current.card).padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("SERIA ${n + 1}" + (target?.let { if (n >= it.s) " (dodatkowa)" else " z ${it.s}" } ?: ""), fontSize = 12.sp, color = Mute, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            if (kind == "w" || kind == "bw") Stepper(if (kind == "w") "ciężar (kg)" else "obciążenie (+kg)", fmtKg(kg), { kg = (kg - stepKg).coerceAtLeast(0.0) }, { kg += stepKg })
-            if (kind != "cardio") Stepper(if (kind == "t") "czas (s)" else "powtórzenia", if (kind == "t") "$reps" else "$reps", { reps = (reps - (if (kind == "t") 5 else 1)).coerceAtLeast(0) }, { reps += if (kind == "t") 5 else 1 })
-            if (kind == "cardio") Stepper("minuty", "$reps", { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 })
-            val v = GymStats.value(SetE(if (kind == "w" || kind == "bw") kg else null, reps), ex, bw)
+            if (kind == "sk") {
+                Text("wariant", fontSize = 12.sp, color = Soft, modifier = Modifier.padding(top = 10.dp))
+                FilterChipRow(SKILL.mapIndexed { i, n -> "$i" to n }, "${kg.toInt().coerceIn(0, 3)}") { kg = it.toDouble() }
+            }
+            if (kind == "w" || kind == "bw" || kind == "carry") Stepper(when (kind) { "w" -> "ciężar (kg)"; "carry" -> "kg w każdej ręce"; else -> "obciążenie (+kg)" }, fmtKg(kg), { kg = (kg - stepKg).coerceAtLeast(0.0) }, { kg += stepKg })
+            when (kind) {
+                "cardio" -> Stepper("minuty", "$reps", { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 })
+                "carry" -> Stepper("dystans (m)", "$reps", { reps = (reps - 5).coerceAtLeast(0) }, { reps += 5 })
+                "t", "sk" -> Stepper("czas (s)", "$reps", { reps = (reps - 5).coerceAtLeast(0) }, { reps += 5 })
+                else -> Stepper("powtórzenia", "$reps", { reps = (reps - 1).coerceAtLeast(0) }, { reps += 1 })
+            }
+            val kgVal: Double? = when (kind) { "w", "carry", "sk" -> kg; "bw" -> kg.takeIf { it > 0 }; else -> null }
+            val v = GymStats.value(SetE(kgVal, reps), ex, bw)
             GymStats.level(ex, v)?.let { lv -> Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) { Text("ta seria to ", fontSize = 12.sp, color = Mute); LevelChip(lv, GymStats.eliteOver(ex, v), small = true) } }
             Button(
                 onClick = {
-                    Repo.setSets(ctx, today, id, sets + SetE(if (kind == "w" || kind == "bw") kg.takeIf { kind == "w" || it > 0 } else null, reps))
+                    Repo.setSets(ctx, today, id, sets + SetE(kgVal, reps))
                     onChange(); onSetDone(restSecs(target?.rest))
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(58.dp), shape = RoundedCornerShape(16.dp),
@@ -207,6 +216,8 @@ private fun tipFor(e: Ex): String = when (e.kind) {
     "w" -> "Level liczony z szacowanego maksa (ciężar × powtórzenia) względem Twojej masy ciała."
     "bw" -> "Level liczony z liczby powtórzeń; dodatkowe obciążenie podbija wynik."
     "t" -> "Level liczony z czasu utrzymania."
+    "sk" -> "Level zależy od wariantu (tuck → pełny) i czasu utrzymania. Pełny wariant to już level 8+."
+    "carry" -> "Level liczony z ciężaru w każdej ręce względem Twojej masy ciała."
     else -> "Cardio nie ma levelu — liczy się do treningów i serii."
 }
 

@@ -64,6 +64,8 @@ object GymStats {
     fun value(st: SetE, ex: Ex?, bw: Double): Double = when (ex?.kind ?: "w") {
         "w" -> { val kg = st.kg ?: 0.0; val r = st.r; if (kg <= 0) 0.0 else (if (r == null || r <= 1) kg else kg * (1 + r.coerceAtMost(15) / 30.0)) / bw }
         "bw" -> (st.r ?: 0) * (bw + (st.kg ?: 0.0).coerceAtLeast(0.0)) / bw
+        "carry" -> (st.kg ?: 0.0) / bw
+        "sk" -> { val v = (st.kg ?: 0.0).toInt().coerceIn(0, 3); val s = st.r ?: 0; if (v < 3) v + s.coerceAtMost(20) / 20.0 else 3 + s / 20.0 }
         else -> (st.r ?: 0).toDouble()
     }
 
@@ -87,12 +89,15 @@ object GymStats {
         return when (kind) {
             "w" -> fmtKg(st.kg ?: 0.0) + " kg" + (st.r?.let { " × $it" } ?: "")
             "t" -> secs(st.r ?: 0)
+            "carry" -> fmtKg(st.kg ?: 0.0) + " kg" + (st.r?.let { " × $it m" } ?: "")
+            "sk" -> SKILL[(st.kg ?: 0.0).toInt().coerceIn(0, 3)] + " · " + secs(st.r ?: 0)
             else -> (st.r?.let { "$it powt." } ?: "–") + (st.kg?.takeIf { it > 0 }?.let { " +" + fmtKg(it) + " kg" } ?: "")
         }
     }
     fun secs(s: Int) = if (s >= 60) "${s / 60} min" + (if (s % 60 > 0) " ${s % 60} s" else "") else "$s s"
 
-    fun top(sets: List<SetE>, kind: String): SetE? = if (kind == "w")
+    fun top(sets: List<SetE>, kind: String): SetE? = if (kind == "sk") sets.maxByOrNull { (it.kg ?: 0.0) * 1000 + (it.r ?: 0) }
+    else if (kind == "w" || kind == "carry")
         sets.filter { (it.kg ?: 0.0) > 0 }.maxWithOrNull(compareBy<SetE>({ it.kg ?: 0.0 }, { it.r ?: 0 }))
     else sets.maxWithOrNull(compareBy<SetE>({ it.r ?: 0 }, { it.kg ?: 0.0 }))
 
@@ -101,7 +106,14 @@ object GymStats {
     fun compare(prev: SetE?, cur: SetE?, kind: String): Cmp? {
         if (prev == null || cur == null) return null
         val pl = label(prev, kind); val cl = label(cur, kind)
-        return if (kind == "w") {
+        if (kind == "sk") {
+            val a = (prev.kg ?: 0.0).toInt().coerceIn(0, 3) + (prev.r ?: 0) / 20.0
+            val b = (cur.kg ?: 0.0).toInt().coerceIn(0, 3) + (cur.r ?: 0) / 20.0
+            if (a <= 0) return null
+            val pct = (b - a) / a * 100
+            return Cmp(pl, cl, pct, null, if (pct > 0.05) 1 else if (pct < -0.05) -1 else 0)
+        }
+        return if (kind == "w" || kind == "carry") {
             val a = prev.kg ?: 0.0; val b = cur.kg ?: 0.0
             if (a <= 0) return null
             val pct = (b - a) / a * 100
@@ -140,7 +152,7 @@ object GymStats {
                 if (dayBest > run) run = dayBest
                 if (dayBest > best) { best = dayBest; bestSet = list.maxByOrNull { value(it, ex, bw) } }
                 top(list, kind)?.let { t ->
-                    pts.add(d to (if (kind == "w") t.kg ?: 0.0 else (t.r ?: 0).toDouble()))
+                    pts.add(d to when (kind) { "w", "carry" -> t.kg ?: 0.0; "sk" -> (t.kg ?: 0.0).toInt() + (t.r ?: 0) / 20.0; else -> (t.r ?: 0).toDouble() })
                     val w = weekOf(d); val cur = byWeek[w]
                     if (cur == null || value(t, ex, bw) > value(cur, ex, bw)) byWeek[w] = t
                 }
@@ -154,7 +166,7 @@ object GymStats {
         val keyLv = keys.mapNotNull { lifts[it]?.level }
         val src = keyLv.ifEmpty { lifts.values.mapNotNull { it.level }.sortedDescending().take(5) }
         val overall = if (src.isEmpty()) null else src.average()
-        val caliLv = lifts.values.filter { it.ex?.kind == "bw" && it.level != null }.mapNotNull { it.level }
+        val caliLv = lifts.values.filter { (it.ex?.kind == "bw" || it.ex?.kind == "sk") && it.level != null }.mapNotNull { it.level }
         val cali = caliLv.size >= 2 && caliLv.average() >= 6.0
         val cats = HashMap<String, Double>()
         lifts.values.forEach { l -> val c = l.ex?.cat ?: return@forEach; val lv = l.level ?: return@forEach; if (lv > (cats[c] ?: 0.0)) cats[c] = lv }
@@ -257,6 +269,7 @@ fun LazyListScope.gymTrain(tick: Int, changed: () -> Unit, openSettings: () -> U
     item(key = "g-cal-$tick") { GymCalendarCard() }
     item(key = "g-w-$tick") { WeightCard(changed) }
     item(key = "g-plan-$tick") { GymPlanCard(openSettings) }
+    item(key = "g-atlas-t") { AtlasCard() }
 }
 
 fun LazyListScope.gymProgress(tick: Int, changed: () -> Unit) {
@@ -264,6 +277,7 @@ fun LazyListScope.gymProgress(tick: Int, changed: () -> Unit) {
     item(key = "g-key-$tick") { KeyLiftsCard(tick, changed) }
     item(key = "g-map-$tick") { MuscleMapCard(tick) }
     item(key = "g-all-$tick") { AllLiftsCard(tick) }
+    item(key = "g-atlas-p") { AtlasCard() }
 }
 
 fun LazyListScope.gymRanking(changed: () -> Unit) {
@@ -507,6 +521,8 @@ fun AllLiftsCard(tick: Int) {
     val r = remember(tick) { GymStats.compute(ctx) }
     var open by remember { mutableStateOf<String?>(null) }
     var openEx by remember { mutableStateOf<String?>(null) }
+    var detail by remember { mutableStateOf<String?>(null) }
+    detail?.let { ExerciseDetail(it, onDismiss = { detail = null }) }
     CardBox("Partie i ćwiczenia", "level 1–10") {
         P("Level 2 = pierwsze kroki, 6 = solidny średniozaawansowany, 10 = poziom zawodnika. Wyżej — 👑 Elita.", Mute, 12)
         Catalog.cats.filter { it != "Cardio" }.forEach { cat ->
@@ -534,7 +550,10 @@ fun AllLiftsCard(tick: Int) {
                             Text("najlepiej " + l.bestLabel, fontSize = 11.sp, color = Soft, modifier = Modifier.weight(1f))
                             CmpArrow(l.cmp, compact = true)
                         }
-                        if (openEx == l.id) { MuscleBars(l.ex); if (l.days.isNotEmpty()) KgChart(l.days.takeLast(12)) }
+                        if (openEx == l.id) {
+                            MuscleBars(l.ex); if (l.days.isNotEmpty()) KgChart(l.days.takeLast(12))
+                            Text("Opis i progi leveli ›", color = Wine, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp).clickable { detail = l.id })
+                        }
                     }
                 }
             }
@@ -592,7 +611,15 @@ fun GymPlanCard(openSettings: () -> Unit) {
         plan.workouts.values.forEach { w ->
             Column(Modifier.fillMaxWidth().clickable { open = if (open == w.id) null else w.id }.padding(vertical = 7.dp)) {
                 Text((if (open == w.id) "▾ " else "▸ ") + w.name + (if (w.focus.isNotBlank()) " · " + w.focus else ""), fontSize = 14.sp, color = Ink, fontWeight = FontWeight.SemiBold)
-                if (open == w.id) w.ex.forEachIndexed { i, x -> Text("${i + 1}. ${x.n} — ${x.s} × ${x.r}, przerwa ${x.rest}", fontSize = 13.sp, color = Soft, modifier = Modifier.padding(start = 16.dp, top = 3.dp)) }
+                if (open == w.id) w.ex.forEach { x ->
+                    Row(Modifier.padding(start = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ExIcon(x.id, 32.dp)
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(x.n, fontSize = 13.sp, color = Ink, fontWeight = FontWeight.SemiBold)
+                            Text("${x.s} × ${x.r} · przerwa ${x.rest}", fontSize = 12.sp, color = Soft)
+                        }
+                    }
+                }
             }
         }
         if (plan.tips.isNotEmpty()) {
@@ -603,43 +630,18 @@ fun GymPlanCard(openSettings: () -> Unit) {
     }
 }
 
-/* ---------- wybór ćwiczeń z katalogu ---------- */
+
+/* ---------- wejście do atlasu ćwiczeń ---------- */
 @Composable
-fun ExercisePicker(initial: List<String> = emptyList(), max: Int = 1, onDismiss: () -> Unit, onMulti: ((List<String>) -> Unit)? = null, onPick: ((String) -> Unit)? = null) {
-    var cat by remember { mutableStateOf(Catalog.cats.first()) }
-    var sel by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (max > 1) "Wybierz do $max ćwiczeń" else "Dodaj ćwiczenie") },
-        text = {
-            Column {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Catalog.cats.forEach { c ->
-                        val on = c == cat
-                        Text(c, fontSize = 13.sp, color = if (on) Color.White else Ink, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Wine2 else WineL.copy(alpha = .6f)).clickable { cat = c }.padding(horizontal = 12.dp, vertical = 7.dp))
-                    }
-                }
-                Column(Modifier.padding(top = 10.dp).heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
-                    Catalog.all.filter { it.cat == cat }.forEach { e ->
-                        val on = e.id in sel
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
-                            if (max <= 1) onPick?.invoke(e.id)
-                            else sel = if (on) sel - e.id else if (sel.size < max) sel + e.id else sel
-                        }.padding(vertical = 8.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (max > 1) Text(if (on) "★" else "☆", color = if (on) Gold else Mute, fontSize = 18.sp, modifier = Modifier.width(26.dp))
-                            ExIcon(e.id, 36.dp)
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(e.name, fontSize = 14.sp, color = Ink)
-                                Text(muscleHint(e) + when (e.kind) { "bw" -> " · masa ciała"; "t" -> " · na czas"; else -> "" }, fontSize = 11.sp, color = Mute)
-                            }
-                        }
-                    }
-                }
-                if (max > 1) Text("Wybrane: ${sel.size}/$max" + if (sel.isNotEmpty()) " — " + sel.joinToString(", ") { Catalog.name(it) } else "", fontSize = 12.sp, color = Soft, modifier = Modifier.padding(top = 8.dp))
-            }
-        },
-        confirmButton = { if (max > 1) TextButton(onClick = { onMulti?.invoke(sel) }) { Text("Zapisz") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } }
-    )
+fun AtlasCard() {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(LocalPal.current.card).clickable { open = true }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        ExIcon("deadlift", 46.dp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("Atlas ćwiczeń", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("${Catalog.all.size} ćwiczeń · szukaj po nazwie, partii, sprzęcie lub stylu (trójbój, kalistenika, siła)", fontSize = 12.sp, color = Soft)
+        }
+        Text("›", fontSize = 24.sp, color = Mute)
+    }
+    if (open) ExercisePicker(browse = true, onDismiss = { open = false })
 }
