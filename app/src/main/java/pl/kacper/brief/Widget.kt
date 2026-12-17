@@ -155,7 +155,7 @@ class BriefWidget : GlanceAppWidget() {
                 if (days != null && days >= 0) {
                     Spacer(GlanceModifier.height(4.dp))
                     val th = ExamT.threat(ExamT.msLeft(LocalDate.parse(ex.getString("date"))) / 86_400_000.0)
-                    Text("Egzamin INF.03 za $days dni · " + th.label, style = t(if (p.dark) th.bright else th.main, 12, true), maxLines = 1)
+                    Text("Egzamin " + ExamT.name(b) + " za $days dni · " + th.label, style = t(if (p.dark) th.bright else th.main, 12, true), maxLines = 1)
                 }
             }
         }

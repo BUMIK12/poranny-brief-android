@@ -14,7 +14,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.time.LocalDateTime
 
-/* ---------- Pogoda na żywo: Open-Meteo (bez klucza), Głogówek ---------- */
+/* ---------- Pogoda na żywo: Open-Meteo (bez klucza), miasto z profilu ---------- */
 data class HourWx(val time: LocalDateTime, val temp: Double, val code: Int)
 data class LiveWx(
     val temp: Double, val feels: Double, val code: Int, val wind: Double, val isDay: Boolean,
@@ -24,11 +24,19 @@ data class LiveWx(
 )
 
 object Weather {
-    private const val URL = "https://api.open-meteo.com/v1/forecast?latitude=50.3537&longitude=17.8616" +
+    private fun url(lat: Double, lon: Double) = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
         "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,is_day" +
         "&hourly=temperature_2m,weather_code&forecast_hours=25" +
         "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunset&forecast_days=2" +
-        "&timezone=Europe%2FWarsaw&wind_speed_unit=kmh"
+        "&timezone=auto&wind_speed_unit=kmh"
+
+    /** Współrzędne z profilu (domyślnie Głogówek). */
+    private fun coords(ctx: Context): Pair<Double, Double> {
+        val p = Store(ctx).profile()
+        return (p?.lat ?: 50.3537) to (p?.lon ?: 17.8616)
+    }
+
+    fun invalidate(ctx: Context) { ctx.getSharedPreferences("brief", Context.MODE_PRIVATE).edit().putLong("wxAt", 0).apply() }
 
     fun cached(ctx: Context): LiveWx? {
         val p = ctx.getSharedPreferences("brief", Context.MODE_PRIVATE)
@@ -40,15 +48,17 @@ object Weather {
     suspend fun refresh(ctx: Context, maxAgeMin: Int = 15): LiveWx? = withContext(Dispatchers.IO) {
         val p = ctx.getSharedPreferences("brief", Context.MODE_PRIVATE)
         val at = p.getLong("wxAt", 0)
-        if (System.currentTimeMillis() - at < maxAgeMin * 60_000L) return@withContext cached(ctx)
+        val (lat, lon) = coords(ctx)
+        val loc = "$lat,$lon"
+        if (p.getString("wxLoc", null) == loc && System.currentTimeMillis() - at < maxAgeMin * 60_000L) return@withContext cached(ctx)
         try {
-            val txt = Supa.http.newCall(Request.Builder().url(URL).get().build()).execute().use { r ->
+            val txt = Supa.http.newCall(Request.Builder().url(url(lat, lon)).get().build()).execute().use { r ->
                 if (!r.isSuccessful) return@withContext cached(ctx)
                 r.body?.string() ?: return@withContext cached(ctx)
             }
             val now = System.currentTimeMillis()
             val parsed = parse(JSONObject(txt), now)
-            p.edit().putString("wx", txt).putLong("wxAt", now).apply()
+            p.edit().putString("wx", txt).putLong("wxAt", now).putString("wxLoc", loc).apply()
             parsed
         } catch (e: Exception) { cached(ctx) }
     }
@@ -134,6 +144,7 @@ object Ico {
         "users" to "M9 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z|M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6",
         "cal" to "M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z|M3 10h18M8 3v4M16 3v4",
         "mail" to "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z|M3 7l9 6 9-6",
+        "gear" to "M12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z|M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
         "wind" to "M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"
     )
     private val cache = HashMap<String, ImageVector>()

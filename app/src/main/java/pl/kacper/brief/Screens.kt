@@ -45,19 +45,23 @@ import java.util.Locale
 private val PLS = Locale("pl", "PL")
 
 /* ===================== START ===================== */
-fun LazyListScope.startTab(b: JSONObject?, wx: LiveWx?, gymTick: Int, changed: () -> Unit, go: (Int) -> Unit) {
-    item(key = "start-gym-$gymTick") { GymWorkoutCard(changed, compactTitle = true) }
-    item(key = "start-wx") { WeatherChartCard(b, wx) }
-    item(key = "start-mail") { MailSummaryCard(b) { go(11) } }
-    item(key = "start-exam") {
+fun LazyListScope.startTab(b: JSONObject?, wx: LiveWx?, gymTick: Int, changed: () -> Unit, go: (String) -> Unit, p: Profile?) {
+    val m = p?.modules ?: emptySet()
+    if ("gym" in m) item(key = "start-gym-$gymTick") { GymWorkoutCard(changed, compactTitle = true) }
+    if ("weather" in m) item(key = "start-wx") { WeatherChartCard(b, wx) }
+    if ("mail" in m) item(key = "start-mail") { MailSummaryCard(b) { go("plan:mail") } }
+    val exam = "exam" in m && b?.optJSONObject("exam") != null
+    val pf = "markets" in m && b?.optJSONObject("portfolio")?.has("total") == true
+    if (exam || pf) item(key = "start-exam") {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            ExamMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(5) }
-            PortfolioMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go(13) }
+            if (exam) ExamMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go("nauka") }
+            if (pf) PortfolioMiniCard(b, Modifier.weight(1f).fillMaxHeight()) { go("fin:mkt") }
         }
     }
-    item(key = "start-exp-$gymTick") { ExpensesMiniCard { go(3) } }
-    if (b?.optJSONObject("social") != null) item(key = "start-social") { SocialMiniCard(b) { go(4) } }
-    b?.optJSONObject("portfolio")?.let { p -> if (p.has("history")) item(key = "start-pf") { PortfolioChartCard(p) } }
+    if ("expenses" in m) item(key = "start-exp-$gymTick") { ExpensesMiniCard { go("fin:exp") } }
+    if ("social" in m && b?.optJSONObject("social") != null) item(key = "start-social") { SocialMiniCard(b) { go("kanal:social") } }
+    if ("markets" in m) b?.optJSONObject("portfolio")?.let { pp -> if (pp.has("history")) item(key = "start-pf") { PortfolioChartCard(pp) } }
+    if (m.isEmpty()) item { CardBox { P("Nie masz włączonych modułów. Wybierz je w Ustawieniach (ikona zębatki).") } }
 }
 
 /* ---------- pogoda jako wykres ---------- */
@@ -318,7 +322,7 @@ fun dayItems(ctx: Context, b: JSONObject?, d: LocalDate): List<DayItem> {
     plan.workoutFor(d)?.let { w -> out.add(DayItem("gym", "Siłownia: " + w.name, w.focus + (if (Repo.isDone(ctx, d)) " · zrobione ✓" else ""))) }
     plan.notes[d]?.let { out.add(DayItem("note", it, "")) }
     val ex = b?.optJSONObject("exam")?.s("date") ?: "2027-01-12"
-    if (ex == d.toString()) out.add(DayItem("exam", "Egzamin INF.03", "część praktyczna"))
+    if (ex == d.toString()) out.add(DayItem("exam", "Egzamin " + ExamT.name(b), ""))
     b?.optJSONObject("episode")?.let { e -> if (e.s("date") == d.toString() && e.s("title").isNotBlank()) out.add(DayItem("ep", "Odcinek: " + e.s("title"), "TikTok " + e.s("tiktok") + " · YouTube " + e.s("youtube"))) }
     return out
 }
@@ -425,48 +429,6 @@ fun UpcomingCard(b: JSONObject?) {
 @Composable
 fun SectionHead(t: String) = Text(t, color = LocalPal.current.onBg, fontSize = 20.sp, fontWeight = FontWeight.Bold, style = headShadow(), modifier = Modifier.padding(top = 6.dp))
 
-/* ===================== WYNIKI SIŁOWNI ===================== */
-@Composable
-fun ResultsCard() {
-    val ctx = LocalContext.current
-    val hist = remember { Repo.kgHistory(ctx) }
-    val plan = remember { GymPlan.get(ctx) }
-    var open by remember { mutableStateOf<String?>(null) }
-    // kolejność jak w planie, potem reszta
-    val order = LinkedHashSet<String>()
-    plan.workouts.values.forEach { w -> w.ex.forEach { if (hist.containsKey(it.n)) order.add(it.n) } }
-    order.addAll(hist.keys)
-    CardBox("Wyniki ćwiczeń", "dotknij, żeby rozwinąć") {
-        if (order.isEmpty()) { P("Wpisuj ciężar przy ćwiczeniach — tu pojawi się historia i postęp każdego z nich.", size = 13); return@CardBox }
-        order.forEach { name ->
-            val h = hist[name] ?: return@forEach
-            val last = h.last().second; val first = h.first().second; val best = h.maxOf { it.second }
-            val diff = last - first
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { open = if (open == name) null else name }.padding(vertical = 8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${h.size}× · rekord " + kgLabel(best) + " · ostatnio " + h.last().first.format(DateTimeFormatter.ofPattern("d.MM")), fontSize = 11.sp, color = Soft)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(kgLabel(last), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
-                        if (h.size > 1 && first > 0) Text((if (diff >= 0) "+" else "−") + fmtKg(kotlin.math.abs(diff)) + " kg", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (diff >= 0) Up else Down)
-                    }
-                }
-                if (open == name) {
-                    if (h.size >= 2) KgChart(h)
-                    h.reversed().take(10).forEach { (d, v) ->
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                            Text(d.format(DateTimeFormatter.ofPattern("EEEE d.MM", PLS)), fontSize = 12.sp, color = Soft, modifier = Modifier.weight(1f))
-                            Text(kgLabel(v), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun KgChart(h: List<Pair<LocalDate, Double>>) {
     val tm = rememberTextMeasurer()
@@ -494,38 +456,3 @@ fun KgChart(h: List<Pair<LocalDate, Double>>) {
     }
 }
 
-@Composable
-fun HistoryCard() {
-    val ctx = LocalContext.current
-    val plan = remember { GymPlan.get(ctx) }
-    val done = remember { Repo.doneDays(ctx).sortedDescending() }
-    var open by remember { mutableStateOf<LocalDate?>(null) }
-    CardBox("Historia treningów", if (done.isEmpty()) null else "${done.size} " + if (done.size == 1) "trening" else "treningów") {
-        if (done.isEmpty()) { P("Zrobione treningi pojawią się tutaj razem z ciężarami.", size = 13); return@CardBox }
-        done.take(20).forEach { d ->
-            val w = plan.workoutFor(d)
-            Column(Modifier.fillMaxWidth().clickable { open = if (open == d) null else d }.padding(vertical = 7.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(28.dp).clip(RoundedCornerShape(50)).background(Brush.linearGradient(G_GREEN)), contentAlignment = Alignment.Center) { Text("✓", color = Color.White, fontWeight = FontWeight.Bold) }
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(w?.name ?: "Trening", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
-                        Text(d.format(DateTimeFormatter.ofPattern("EEEE, d MMMM", PLS)), fontSize = 12.sp, color = Soft)
-                    }
-                    Text(if (open == d) "▾" else "▸", color = Wine)
-                }
-                if (open == d) {
-                    val exs = w?.ex ?: emptyList()
-                    if (exs.isEmpty()) P("Brak szczegółów.", size = 12)
-                    exs.forEach { x ->
-                        val v = Repo.kg(ctx, d, x.n)
-                        Row(Modifier.fillMaxWidth().padding(start = 38.dp, top = 4.dp)) {
-                            Text(x.n, fontSize = 12.sp, color = Soft, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(v?.let { kgLabel(it) } ?: "—", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Ink)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}

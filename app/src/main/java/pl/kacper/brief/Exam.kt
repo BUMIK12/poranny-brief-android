@@ -61,6 +61,9 @@ object ExamT {
         val lvl = when { days <= 0 -> 5; days <= 3 -> 4; days <= 7 -> 3; days <= 14 -> 2; days <= 21 -> 1; else -> 0 }
         return Threat(2f + t * 140f, lvl, labels[lvl])
     }
+    fun name(b: JSONObject?): String = b?.optJSONObject("exam")?.optString("name")?.takeIf { it.isNotBlank() } ?: "INF.03"
+    /** Początek odliczania do paska postępu: 6 tygodni przed egzaminem. */
+    fun start(b: JSONObject?): LocalDate = date(b).minusDays(42)
     fun daysLeft(date: LocalDate): Long = ChronoUnit.DAYS.between(LocalDate.now(), date)
     fun msLeft(date: LocalDate): Long = Duration.between(LocalDateTime.now(), date.atStartOfDay()).toMillis().coerceAtLeast(0)
 
@@ -86,7 +89,7 @@ fun ExamTimerCard(b: JSONObject?) {
     val blink by inf.animateFloat(1f, if (th.lvl >= 3) .2f else 1f, infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse), label = "b")
     val shake by inf.animateFloat(-1f, 1f, infiniteRepeatable(tween(90), RepeatMode.Reverse), label = "s")
     val d = ms / 86_400_000; val h = (ms / 3_600_000) % 24; val m = (ms / 60_000) % 60; val s = (ms / 1000) % 60
-    val start = LocalDate.of(2026, 12, 1)
+    val start = ExamT.start(b)
     val total = ChronoUnit.DAYS.between(start, date).coerceAtLeast(1)
     val prog = (1f - (ms / 86_400_000f) / total).coerceIn(0f, 1f)
     Column(
@@ -94,7 +97,7 @@ fun ExamTimerCard(b: JSONObject?) {
             .shadow(if (th.lvl >= 2) 18.dp else 6.dp, RoundedCornerShape(24.dp), ambientColor = th.bright, spotColor = th.bright)
             .clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(th.main, th.deep))).padding(16.dp)
     ) {
-        Text("Do egzaminu INF.03 zostało", color = Color.White.copy(alpha = .85f), fontSize = 13.sp)
+        Text("Do egzaminu " + ExamT.name(b) + " zostało", color = Color.White.copy(alpha = .85f), fontSize = 13.sp)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("$d" to "DNI", "%02d".format(h) to "GODZ", "%02d".format(m) to "MIN", "%02d".format(s) to "SEK").forEach { (v, l) ->
@@ -116,7 +119,7 @@ fun ExamTimerCard(b: JSONObject?) {
         Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF))) {
             Box(Modifier.fillMaxWidth(prog.coerceAtLeast(.02f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color.White))
         }
-        Text("Minęło " + (prog * 100).toInt() + "% czasu od 1 grudnia", color = Color.White.copy(alpha = .8f), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        Text("Minęło " + (prog * 100).toInt() + "% czasu od startu odliczania", color = Color.White.copy(alpha = .8f), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
@@ -126,12 +129,12 @@ fun ExamMiniCard(b: JSONObject?, modifier: Modifier, open: () -> Unit) {
     val date = ExamT.date(b)
     val days = ExamT.daysLeft(date)
     val th = ExamT.threat(ExamT.msLeft(date) / 86_400_000.0)
-    val total = ChronoUnit.DAYS.between(LocalDate.of(2026, 12, 1), date).toFloat().coerceAtLeast(1f)
+    val total = ChronoUnit.DAYS.between(ExamT.start(b), date).toFloat().coerceAtLeast(1f)
     val prog = (1f - days / total).coerceIn(0f, 1f)
     Column(modifier.clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(th.main, th.deep))).clickable { open() }.padding(14.dp)) {
-        Text("Egzamin INF.03", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
+        Text("Egzamin " + ExamT.name(b), color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
         Text(if (days >= 0) "$days" else "✓", color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 46.sp)
-        Text(if (days >= 0) "dni · 12 stycznia" else "po egzaminie", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
+        Text(if (days >= 0) "dni · " + date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale("pl", "PL"))) else "po egzaminie", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
         Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF))) {
             Box(Modifier.fillMaxWidth(prog.coerceAtLeast(.03f)).fillMaxHeight().clip(RoundedCornerShape(50)).background(Color.White))
@@ -162,7 +165,7 @@ fun LazyListScope.studyTab(b: JSONObject?) {
         val done = remember(tick) { ExamT.studyDays(ctx).contains(LocalDate.now().toString()) }
         val streak = remember(tick) { ExamT.streak(ctx) }
         val total = remember(tick) { ExamT.studyDays(ctx).size }
-        CardBox("Seria nauki", "odhacz każdy dzień z JS albo PHP") {
+        CardBox("Seria nauki", "odhacz każdy dzień nauki") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (done) "Dziś się uczyłem ✓" else "Dziś się uczyłem",

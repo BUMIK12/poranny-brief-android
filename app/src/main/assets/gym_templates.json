@@ -1,0 +1,399 @@
+{
+ "templates": {
+  "fbw": {
+   "name": "Całe ciało A/B",
+   "desc": "3 treningi: pon, śr, pt — na zmianę A i B. Najlepszy na start.",
+   "days": [
+    1,
+    3,
+    5
+   ],
+   "rotation": [
+    [
+     "A",
+     "B",
+     "A"
+    ],
+    [
+     "B",
+     "A",
+     "B"
+    ]
+   ],
+   "workouts": {
+    "A": {
+     "name": "Całe ciało A",
+     "focus": "przysiad, ławka, wiosłowanie",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "squat",
+       "s": 3,
+       "r": "6–8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "bench",
+       "s": 3,
+       "r": "6–8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "row",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "db_ohp",
+       "s": 2,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "leg_curl",
+       "s": 2,
+       "r": "10–12",
+       "rest": "90 s"
+      },
+      {
+       "id": "bb_curl",
+       "s": 2,
+       "r": "10–12",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "plank",
+       "s": 2,
+       "r": "30–45 s",
+       "rest": "60 s"
+      }
+     ]
+    },
+    "B": {
+     "name": "Całe ciało B",
+     "focus": "martwy rumuński, skos, drążek",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "rdl",
+       "s": 3,
+       "r": "8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "incline_db",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "lat_pulldown",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "lunges",
+       "s": 2,
+       "r": "10 na nogę",
+       "rest": "2 min"
+      },
+      {
+       "id": "lateral",
+       "s": 3,
+       "r": "12–15",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "pushdown",
+       "s": 2,
+       "r": "10–12",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "hanging_leg",
+       "s": 2,
+       "r": "10–15",
+       "rest": "60 s"
+      }
+     ]
+    }
+   }
+  },
+  "ppl": {
+   "name": "Push / Pull / Nogi",
+   "desc": "3 treningi: pon (push), śr (pull), pt (nogi).",
+   "days": [
+    1,
+    3,
+    5
+   ],
+   "rotation": [
+    [
+     "push",
+     "pull",
+     "legs"
+    ]
+   ],
+   "workouts": {
+    "push": {
+     "name": "Push",
+     "focus": "klatka, barki, triceps",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "bench",
+       "s": 4,
+       "r": "6–8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "incline_db",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "db_ohp",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "lateral",
+       "s": 3,
+       "r": "12–15",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "dips",
+       "s": 3,
+       "r": "6–10",
+       "rest": "2 min",
+       "alt": "z gumą lub na maszynie, jeśli za ciężko"
+      },
+      {
+       "id": "pushdown",
+       "s": 3,
+       "r": "10–12",
+       "rest": "60–90 s"
+      }
+     ]
+    },
+    "pull": {
+     "name": "Pull",
+     "focus": "plecy, biceps, tył barków",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "row",
+       "s": 4,
+       "r": "6–8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "lat_pulldown",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "db_row",
+       "s": 3,
+       "r": "10 na rękę",
+       "rest": "90 s"
+      },
+      {
+       "id": "face_pull",
+       "s": 3,
+       "r": "12–15",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "bb_curl",
+       "s": 3,
+       "r": "8–10",
+       "rest": "90 s"
+      },
+      {
+       "id": "hammer",
+       "s": 3,
+       "r": "10–12",
+       "rest": "60–90 s"
+      }
+     ]
+    },
+    "legs": {
+     "name": "Nogi",
+     "focus": "uda, pośladki, łydki",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "squat",
+       "s": 4,
+       "r": "6–8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "rdl",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "leg_press",
+       "s": 3,
+       "r": "10–12",
+       "rest": "2 min"
+      },
+      {
+       "id": "leg_curl",
+       "s": 3,
+       "r": "10–12",
+       "rest": "90 s"
+      },
+      {
+       "id": "calf",
+       "s": 4,
+       "r": "12–15",
+       "rest": "60 s"
+      },
+      {
+       "id": "plank",
+       "s": 3,
+       "r": "30–45 s",
+       "rest": "60 s"
+      }
+     ]
+    }
+   }
+  },
+  "ul": {
+   "name": "Góra / Dół",
+   "desc": "4 treningi: pon, wt, czw, pt — góra, dół, góra, dół.",
+   "days": [
+    1,
+    2,
+    4,
+    5
+   ],
+   "rotation": [
+    [
+     "upper",
+     "lower",
+     "upper",
+     "lower"
+    ]
+   ],
+   "workouts": {
+    "upper": {
+     "name": "Góra",
+     "focus": "całe górne partie",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "db_bench",
+       "s": 3,
+       "r": "8–10",
+       "rest": "2 min"
+      },
+      {
+       "id": "pullup",
+       "s": 3,
+       "r": "do 8",
+       "rest": "2 min",
+       "alt": "z gumą lub na maszynie z odciążeniem"
+      },
+      {
+       "id": "ohp",
+       "s": 3,
+       "r": "6–8",
+       "rest": "2–3 min"
+      },
+      {
+       "id": "seated_row",
+       "s": 3,
+       "r": "10–12",
+       "rest": "90 s"
+      },
+      {
+       "id": "fly_machine",
+       "s": 2,
+       "r": "12–15",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "db_curl",
+       "s": 2,
+       "r": "10–12",
+       "rest": "60–90 s"
+      },
+      {
+       "id": "french_cable",
+       "s": 2,
+       "r": "10–12",
+       "rest": "60–90 s"
+      }
+     ]
+    },
+    "lower": {
+     "name": "Dół + brzuch",
+     "focus": "nogi, plecy dolne, brzuch",
+     "time": "ok. 75–90 min",
+     "ex": [
+      {
+       "id": "deadlift",
+       "s": 3,
+       "r": "5",
+       "rest": "3 min"
+      },
+      {
+       "id": "bulgarian",
+       "s": 3,
+       "r": "8 na nogę",
+       "rest": "2 min"
+      },
+      {
+       "id": "leg_ext",
+       "s": 3,
+       "r": "12",
+       "rest": "90 s"
+      },
+      {
+       "id": "leg_curl_seated",
+       "s": 3,
+       "r": "12",
+       "rest": "90 s"
+      },
+      {
+       "id": "hanging_leg",
+       "s": 3,
+       "r": "10–15",
+       "rest": "60 s",
+       "alt": "leżąc na ławce, jeśli w zwisie za trudno"
+      },
+      {
+       "id": "side_plank",
+       "s": 2,
+       "r": "30 s na stronę",
+       "rest": "45 s"
+      }
+     ]
+    }
+   }
+  },
+  "free": {
+   "name": "Bez planu",
+   "desc": "Sam dodajesz ćwiczenia w dniu treningu.",
+   "days": [],
+   "rotation": [],
+   "workouts": {}
+  }
+ },
+ "tips": [
+  "Rozgrzewka — 5–10 min rowerka lub orbitreka, potem 2 lżejsze serie pierwszego ćwiczenia.",
+  "Ciężar — dobierz taki, żeby w każdej serii zostały 1–2 powtórzenia zapasu. Gdy we wszystkich seriach zrobisz górę zakresu, następnym razem dołóż 2,5 kg (hantle: 1–2 kg). Zapisuj ciężary w polach przy ćwiczeniach.",
+  "Regeneracja — śpij 8 h. Mięśnie rosną po treningu, nie w trakcie."
+ ]
+}

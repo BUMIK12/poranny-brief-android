@@ -128,7 +128,7 @@ class ExamWidget : GlanceAppWidget() {
                     .clickable(actionStartActivity<MainActivity>(actionParametersOf(TAB_KEY to 5))),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("EGZAMIN INF.03", style = ts(Color(0xDDFFFFFF), 10, true, TextAlign.Center))
+                Text("EGZAMIN " + ExamT.name(b).uppercase(PLW), style = ts(Color(0xDDFFFFFF), 10, true, TextAlign.Center))
                 Text(if (days >= 0) "$days" else "✓", style = ts(Color.White, 46, true, TextAlign.Center))
                 Text(if (days == 1L) "dzień do egzaminu" else "dni do egzaminu", style = ts(Color(0xE6FFFFFF), 12, false, TextAlign.Center))
                 Spacer(GlanceModifier.height(4.dp))

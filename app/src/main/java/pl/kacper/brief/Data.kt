@@ -20,13 +20,13 @@ import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.concurrent.TimeUnit
 
-/* ---------- Supabase ---------- */
+/* ---------- Supabase (projekt „poranny-brief”, osobny od sklepu) ---------- */
 object Supa {
-    const val URL = "https://zqssyvyrjnvpjdnepeay.supabase.co"
-    const val KEY = "sb_publishable_ZMb1tA-sQEp2K1NeX0TLXA_Zd1cB4zM"
+    const val URL = "https://vfvwhskmpthvmzkdxqqb.supabase.co"
+    const val KEY = "sb_publishable_EadKQeQC3_vghhxPwMp0og_pYQrKliQ"
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .build()
     private val JSONT = "application/json; charset=utf-8".toMediaType()
 
@@ -36,68 +36,100 @@ object Supa {
         http.newCall(req).execute().use { r -> return r.code to (r.body?.string() ?: "") }
     }
 
+    private fun errMsg(text: String, fallback: String): String = runCatching {
+        val o = JSONObject(text)
+        listOf("error", "error_description", "msg", "message").map { o.optString(it) }.firstOrNull { it.isNotBlank() }
+    }.getOrNull() ?: fallback
+
     fun login(email: String, password: String): JSONObject {
         val body = JSONObject().put("email", email).put("password", password).toString().toRequestBody(JSONT)
-        val (code, text) = call(
-            Request.Builder().url("$URL/auth/v1/token?grant_type=password")
-                .header("apikey", KEY).post(body).build()
-        )
+        val (code, text) = call(Request.Builder().url("$URL/auth/v1/token?grant_type=password").header("apikey", KEY).post(body).build())
         if (code != 200) {
-            val msg = runCatching { JSONObject(text).optString("error_description", JSONObject(text).optString("msg")) }.getOrNull()
-            throw AuthException(if (msg.isNullOrBlank()) "Błąd logowania ($code)" else msg)
+            val m = errMsg(text, "Błąd logowania ($code)")
+            throw AuthException(if (m.contains("Invalid login", true)) "Zły e-mail albo hasło" else m)
         }
         return JSONObject(text)
     }
 
+    /** Rejestracja z kodem zaproszenia (funkcja „signup” na serwerze). */
+    fun signup(email: String, password: String, code: String, name: String) {
+        val body = JSONObject().put("email", email).put("password", password).put("code", code).put("name", name).toString().toRequestBody(JSONT)
+        val (c, text) = call(Request.Builder().url("$URL/functions/v1/signup").header("apikey", KEY).post(body).build())
+        if (c != 200) throw AuthException(errMsg(text, "Nie udało się założyć konta ($c)"))
+    }
+
     fun refresh(refreshToken: String): JSONObject {
         val body = JSONObject().put("refresh_token", refreshToken).toString().toRequestBody(JSONT)
-        val (code, text) = call(
-            Request.Builder().url("$URL/auth/v1/token?grant_type=refresh_token")
-                .header("apikey", KEY).post(body).build()
-        )
+        val (code, text) = call(Request.Builder().url("$URL/auth/v1/token?grant_type=refresh_token").header("apikey", KEY).post(body).build())
         if (code != 200) throw AuthException("Sesja wygasła, zaloguj się ponownie")
         return JSONObject(text)
     }
 
-    fun get(token: String, pathAndQuery: String): String {
-        val (code, text) = call(
-            Request.Builder().url("$URL/rest/v1/$pathAndQuery")
-                .header("apikey", KEY).header("Authorization", "Bearer $token").get().build()
-        )
+    private fun check(code: Int, text: String) {
         if (code == 401) throw AuthException("401")
         if (code !in 200..299) throw IOException("HTTP $code: $text")
-        return text
     }
 
-    fun upsertGym(token: String, rows: JSONArray) {
+    fun get(token: String, pathAndQuery: String): String {
+        val (code, text) = call(Request.Builder().url("$URL/rest/v1/$pathAndQuery").header("apikey", KEY).header("Authorization", "Bearer $token").get().build())
+        check(code, text); return text
+    }
+
+    fun upsert(token: String, table: String, onConflict: String, rows: JSONArray) {
         val (code, text) = call(
-            Request.Builder().url("$URL/rest/v1/brief_gym_log?on_conflict=user_id,kind,day,exercise")
+            Request.Builder().url("$URL/rest/v1/$table?on_conflict=$onConflict")
                 .header("apikey", KEY).header("Authorization", "Bearer $token")
                 .header("Prefer", "resolution=merge-duplicates,return=minimal")
                 .post(rows.toString().toRequestBody(JSONT)).build()
         )
-        if (code == 401) throw AuthException("401")
-        if (code !in 200..299) throw IOException("HTTP $code: $text")
+        check(code, text)
     }
 
-    fun deleteGym(token: String, kind: String, day: String, exercise: String) {
-        val url = "$URL/rest/v1/brief_gym_log".toHttpUrl().newBuilder()
-            .addQueryParameter("kind", "eq.$kind")
-            .addQueryParameter("day", "eq.$day")
-            .addQueryParameter("exercise", "eq.$exercise")
-            .build()
+    fun patch(token: String, table: String, filter: String, body: JSONObject) {
         val (code, text) = call(
-            Request.Builder().url(url).header("apikey", KEY).header("Authorization", "Bearer $token")
-                .header("Prefer", "return=minimal").delete().build()
+            Request.Builder().url("$URL/rest/v1/$table?$filter")
+                .header("apikey", KEY).header("Authorization", "Bearer $token").header("Prefer", "return=minimal")
+                .patch(body.toString().toRequestBody(JSONT)).build()
         )
-        if (code == 401) throw AuthException("401")
-        if (code !in 200..299) throw IOException("HTTP $code: $text")
+        check(code, text)
     }
+
+    fun rpc(token: String, fn: String, body: JSONObject = JSONObject()): String {
+        val (code, text) = call(
+            Request.Builder().url("$URL/rest/v1/rpc/$fn").header("apikey", KEY).header("Authorization", "Bearer $token")
+                .post(body.toString().toRequestBody(JSONT)).build()
+        )
+        check(code, text); return text
+    }
+}
+
+/* ---------- Profil użytkownika: moduły, miasto, egzamin, plan siłowni ---------- */
+class Profile(val o: JSONObject) {
+    val name: String get() = o.optString("name")
+    val city: String get() = o.optString("city").takeIf { it != "null" } ?: ""
+    val lat: Double? get() = if (o.has("lat") && !o.isNull("lat")) o.optDouble("lat") else null
+    val lon: Double? get() = if (o.has("lon") && !o.isNull("lon")) o.optDouble("lon") else null
+    val modules: Set<String> get() = o.optJSONArray("modules")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+    fun has(m: String) = m in modules
+    val exam: JSONObject? get() = o.optJSONObject("exam")
+    val gym: JSONObject get() = o.optJSONObject("gym") ?: JSONObject()
+    val weight: Double? get() = if (o.has("weight") && !o.isNull("weight")) o.optDouble("weight") else null
+    val share: Boolean get() = o.optBoolean("share_gym")
+    val onboarded: Boolean get() = o.optBoolean("onboarded")
+    val keyLifts: List<String> get() = gym.optJSONArray("key")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
 }
 
 /* ---------- Lokalny magazyn ---------- */
 class Store(ctx: Context) {
     private val p = ctx.applicationContext.getSharedPreferences("brief", Context.MODE_PRIVATE)
+
+    init {
+        // nowa baza = czyste dane lokalne (zostaje tylko motyw)
+        if (p.getString("proj", null) != Supa.URL) {
+            val theme = p.getString("theme", "auto")
+            p.edit().clear().putString("theme", theme).putString("proj", Supa.URL).apply()
+        }
+    }
 
     var accessToken: String?
         get() = p.getString("at", null)
@@ -108,8 +140,11 @@ class Store(ctx: Context) {
     var expiresAt: Long
         get() = p.getLong("exp", 0)
         set(v) { p.edit().putLong("exp", v).apply() }
+    var userId: String?
+        get() = p.getString("uid", null)
+        set(v) { p.edit().putString("uid", v).apply() }
     var email: String
-        get() = p.getString("email", "kacperox257@gmail.com")!!
+        get() = p.getString("email", "")!!
         set(v) { p.edit().putString("email", v).apply() }
     var briefJson: String?
         get() = p.getString("brief", null)
@@ -117,12 +152,18 @@ class Store(ctx: Context) {
     var briefDay: String?
         get() = p.getString("briefDay", null)
         set(v) { p.edit().putString("briefDay", v).apply() }
+    var profileJson: String?
+        get() = p.getString("profile", null)
+        set(v) { p.edit().putString("profile", v).apply() }
     var lastSync: Long
         get() = p.getLong("sync", 0)
         set(v) { p.edit().putLong("sync", v).apply() }
     var lastError: String?
         get() = p.getString("err", null)
         set(v) { p.edit().putString("err", v).apply() }
+    var statsSent: String?
+        get() = p.getString("statsSent", null)
+        set(v) { p.edit().putString("statsSent", v).apply() }
 
     /** "auto", "light" albo "dark" */
     var theme: String
@@ -135,43 +176,56 @@ class Store(ctx: Context) {
         accessToken = j.getString("access_token")
         refreshToken = j.getString("refresh_token")
         expiresAt = System.currentTimeMillis() / 1000 + j.optLong("expires_in", 3600)
+        j.optJSONObject("user")?.optString("id")?.takeIf { it.isNotBlank() }?.let { userId = it }
     }
 
-    fun logout() { p.edit().remove("at").remove("rt").remove("exp").apply() }
+    fun logout() {
+        val theme = theme
+        p.edit().clear().putString("theme", theme).putString("proj", Supa.URL).apply()
+    }
 
     fun brief(): JSONObject? = briefJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun profile(): Profile? = profileJson?.let { runCatching { Profile(JSONObject(it)) }.getOrNull() }
 
-    /* dziennik siłowni: klucz "kind|day|exercise" -> {v, del, dirty} */
-    fun gymLog(): JSONObject = runCatching { JSONObject(p.getString("gym", "{}")!!) }.getOrDefault(JSONObject())
-    fun saveGymLog(o: JSONObject) { p.edit().putString("gym", o.toString()).apply() }
+    /* dziennik siłowni: klucz "dzień|ćwiczenie" -> {d: dane, del, dirty} */
+    fun gymLog(): JSONObject = runCatching { JSONObject(p.getString("gym2", "{}")!!) }.getOrDefault(JSONObject())
+    fun saveGymLog(o: JSONObject) { p.edit().putString("gym2", o.toString()).apply() }
 }
 
-/* ---------- Plan siłowni ---------- */
-class Exercise(val n: String, val s: Int, val r: String, val rest: String, val alt: String?)
+/* ---------- Plan siłowni (z profilu) ---------- */
+class Exercise(val id: String, val n: String, val s: Int, val r: String, val rest: String, val alt: String?)
 class Workout(val id: String, val name: String, val focus: String, val time: String, val ex: List<Exercise>)
 
-class GymPlan(o: JSONObject) {
-    val start: LocalDate = LocalDate.parse(o.getString("start"))
-    val from: LocalDate = LocalDate.parse(o.getString("from"))
-    val weight0: Double = o.optDouble("weight0", 50.0)
-    val height: Int = o.optInt("height", 0)
+class GymPlan(o: JSONObject, val weight0: Double = 0.0) {
+    val start: LocalDate = runCatching { LocalDate.parse(o.getString("start")) }.getOrDefault(LocalDate.of(2000, 1, 1))
+    val from: LocalDate = runCatching { LocalDate.parse(o.getString("from")) }.getOrDefault(start)
     private val schedule = HashMap<LocalDate, String>()
     private val days = ArrayList<Int>()
     private val rotation = ArrayList<List<String>>()
     val notes = HashMap<LocalDate, String>()
     val workouts = LinkedHashMap<String, Workout>()
     val tips = ArrayList<String>()
+    val template: String = o.optString("template")
+    val isEmpty get() = workouts.isEmpty()
+    val daysPerWeek get() = days.size
 
     init {
-        o.optJSONArray("schedule")?.let { a -> for (i in 0 until a.length()) { val x = a.getJSONObject(i); schedule[LocalDate.parse(x.getString("date"))] = x.getString("w") } }
+        when (val sc = o.opt("schedule")) {
+            is JSONArray -> for (i in 0 until sc.length()) { val x = sc.getJSONObject(i); runCatching { schedule[LocalDate.parse(x.getString("date"))] = x.getString("w") } }
+            is JSONObject -> sc.keys().forEach { k -> runCatching { schedule[LocalDate.parse(k)] = sc.getString(k) } }
+        }
         o.optJSONArray("days")?.let { a -> for (i in 0 until a.length()) days.add(a.getInt(i)) }
         o.optJSONArray("rotation")?.let { a -> for (i in 0 until a.length()) { val r = a.getJSONArray(i); rotation.add((0 until r.length()).map { r.getString(it) }) } }
-        o.optJSONObject("notes")?.let { n -> n.keys().forEach { k -> notes[LocalDate.parse(k)] = n.getString(k) } }
-        o.getJSONObject("workouts").let { w ->
+        o.optJSONObject("notes")?.let { n -> n.keys().forEach { k -> runCatching { notes[LocalDate.parse(k)] = n.getString(k) } } }
+        o.optJSONObject("workouts")?.let { w ->
             w.keys().forEach { k ->
-                val x = w.getJSONObject(k); val ea = x.getJSONArray("ex")
-                val ex = (0 until ea.length()).map { i -> val e = ea.getJSONObject(i); Exercise(e.getString("n"), e.getInt("s"), e.getString("r"), e.getString("rest"), e.optString("alt").ifBlank { null }) }
-                workouts[k] = Workout(k, x.getString("name"), x.getString("focus"), x.getString("time"), ex)
+                val x = w.getJSONObject(k); val ea = x.optJSONArray("ex") ?: JSONArray()
+                val ex = (0 until ea.length()).map { i ->
+                    val e = ea.getJSONObject(i)
+                    val id = e.optString("id").ifBlank { Catalog.get(e.optString("n"))?.id ?: e.optString("n") }
+                    Exercise(id, Catalog.get(id)?.name ?: e.optString("n", id), e.optInt("s", 3), e.optString("r", "8–12"), e.optString("rest", "90 s"), e.optString("alt").ifBlank { null })
+                }
+                workouts[k] = Workout(k, x.optString("name", k), x.optString("focus"), x.optString("time"), ex)
             }
         }
         o.optJSONArray("tips")?.let { a -> for (i in 0 until a.length()) tips.add(a.getString(i)) }
@@ -181,10 +235,10 @@ class GymPlan(o: JSONObject) {
         if (d.isBefore(start)) return null
         schedule[d]?.let { return workouts[it] }
         if (d.isBefore(from)) return null
-        val js = d.dayOfWeek.value % 7 // 0 = niedziela, jak w JS
+        val js = d.dayOfWeek.value % 7 // 0 = niedziela
         val i = days.indexOf(js); if (i < 0 || rotation.isEmpty()) return null
         val mon = d.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val wk = Math.floorDiv(ChronoUnit.DAYS.between(from, mon), 7L)
+        val wk = Math.floorDiv(ChronoUnit.DAYS.between(from.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)), mon), 7L)
         val rot = rotation[Math.floorMod(wk, rotation.size.toLong()).toInt()]
         return workouts[rot.getOrNull(i) ?: return null]
     }
@@ -196,8 +250,41 @@ class GymPlan(o: JSONObject) {
     }
 
     companion object {
-        @Volatile private var cached: GymPlan? = null
-        fun get(ctx: Context): GymPlan = cached ?: GymPlan(JSONObject(ctx.assets.open("gym.json").bufferedReader().use { it.readText() })).also { cached = it }
+        @Volatile private var cached: Pair<String, GymPlan>? = null
+        fun get(ctx: Context): GymPlan {
+            val pr = Store(ctx).profile()
+            val src = pr?.gym?.toString() ?: "{}"
+            cached?.let { if (it.first == src) return it.second }
+            return GymPlan(JSONObject(src), pr?.weight ?: 0.0).also { cached = src to it }
+        }
+    }
+}
+
+/* ---------- Szablony planów ---------- */
+object GymTemplates {
+    fun all(ctx: Context): JSONObject = JSONObject(ctx.assets.open("gym_templates.json").bufferedReader().use { it.readText() })
+    /** Gotowy plan z szablonu, startujący od najbliższego poniedziałku (albo dziś, jeśli jest poniedziałek). */
+    fun build(ctx: Context, id: String, key: List<String>): JSONObject {
+        val root = all(ctx); val t = root.getJSONObject("templates").getJSONObject(id)
+        val today = LocalDate.now()
+        val from = if (today.dayOfWeek == DayOfWeek.MONDAY) today else today.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+        return JSONObject().put("template", id).put("start", today.toString()).put("from", from.toString())
+            .put("days", t.getJSONArray("days")).put("rotation", t.getJSONArray("rotation")).put("workouts", t.getJSONObject("workouts"))
+            .put("tips", root.optJSONArray("tips") ?: JSONArray()).put("key", JSONArray(key))
+    }
+    fun defaultKey(ctx: Context, id: String): List<String> {
+        val w = all(ctx).getJSONObject("templates").getJSONObject(id).getJSONObject("workouts")
+        val out = LinkedHashSet<String>()
+        w.keys().forEach { k -> val a = w.getJSONObject(k).getJSONArray("ex"); for (i in 0 until a.length()) { val e = a.getJSONObject(i).optString("id"); if (Catalog.get(e)?.kind == "w") out.add(e) } }
+        return out.take(5)
+    }
+}
+
+/* ---------- Seria ---------- */
+class SetE(val kg: Double?, val r: Int?) {
+    fun json(): JSONObject = JSONObject().put("kg", kg ?: JSONObject.NULL).put("r", r ?: JSONObject.NULL)
+    companion object {
+        fun of(o: JSONObject) = SetE(if (o.has("kg") && !o.isNull("kg")) o.optDouble("kg") else null, if (o.has("r") && !o.isNull("r")) o.optInt("r") else null)
     }
 }
 
@@ -223,24 +310,34 @@ object Repo {
 
     suspend fun login(ctx: Context, email: String, password: String) = withContext(Dispatchers.IO) {
         val s = Store(ctx)
-        s.saveSession(Supa.login(email.trim(), password))
-        s.email = email.trim()
+        s.saveSession(Supa.login(email.trim().lowercase(), password))
+        s.email = email.trim().lowercase()
     }
 
-    /** Pobiera brief i synchronizuje siłownię. Zwraca komunikat błędu albo null. */
+    suspend fun signup(ctx: Context, email: String, password: String, code: String, name: String) = withContext(Dispatchers.IO) {
+        Supa.signup(email.trim().lowercase(), password, code.trim().uppercase(), name.trim())
+        login(ctx, email, password)
+    }
+
+    /** Pobiera profil, brief (wspólny + własny) i synchronizuje siłownię. Zwraca komunikat błędu albo null. */
     suspend fun refresh(ctx: Context): String? = withContext(Dispatchers.IO) {
         lock.withLock {
             val s = Store(ctx)
             if (!s.loggedIn) return@withLock "Zaloguj się"
             try {
                 syncGymLocked(s)
-                val txt = withToken(s) { Supa.get(it, "brief_daily?select=day,data&order=day.desc&limit=1") }
-                val arr = JSONArray(txt)
-                if (arr.length() > 0) {
-                    val row = arr.getJSONObject(0)
-                    s.briefJson = row.getJSONObject("data").toString()
-                    s.briefDay = row.getString("day")
-                }
+                val pa = JSONArray(withToken(s) { Supa.get(it, "profiles?select=*") })
+                if (pa.length() > 0) s.profileJson = pa.getJSONObject(0).toString()
+                val shared = JSONArray(withToken(s) { Supa.get(it, "brief_shared?select=day,data&order=day.desc&limit=1") })
+                val own = JSONArray(withToken(s) { Supa.get(it, "brief_daily?select=day,data&order=day.desc&limit=1") })
+                val merged = JSONObject()
+                var day: String? = null
+                if (shared.length() > 0) { val r = shared.getJSONObject(0); val d = r.getJSONObject("data"); d.keys().forEach { k -> merged.put(k, d.get(k)) }; day = r.getString("day") }
+                if (own.length() > 0) { val r = own.getJSONObject(0); val d = r.getJSONObject("data"); d.keys().forEach { k -> merged.put(k, d.get(k)) }; day = r.getString("day") }
+                // dane z profilu mają pierwszeństwo (np. własny egzamin)
+                s.profile()?.let { p -> if (p.has("exam") && p.exam?.optString("date")?.isNotBlank() == true) merged.put("exam", p.exam) else if (!p.has("exam")) merged.remove("exam") }
+                if (merged.length() > 0) { s.briefJson = merged.toString(); s.briefDay = day }
+                uploadStatsLocked(ctx, s)
                 s.lastSync = System.currentTimeMillis()
                 s.lastError = null
                 null
@@ -253,110 +350,138 @@ object Repo {
         }
     }
 
+    /** Zapisuje zmiany profilu (lokalnie od razu, na serwerze w tle). */
+    suspend fun saveProfile(ctx: Context, changes: JSONObject): String? = withContext(Dispatchers.IO) {
+        val s = Store(ctx)
+        val cur = s.profile()?.o ?: JSONObject()
+        changes.keys().forEach { k -> cur.put(k, changes.get(k)) }
+        s.profileJson = cur.toString()
+        // egzamin od razu w briefie
+        s.brief()?.let { b -> val p = Profile(cur); if (p.has("exam") && p.exam != null) b.put("exam", p.exam) else b.remove("exam"); s.briefJson = b.toString() }
+        try {
+            val uid = s.userId ?: JSONArray(withToken(s) { Supa.get(it, "profiles?select=user_id") }).getJSONObject(0).getString("user_id").also { s.userId = it }
+            withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", changes.put("updated_at", Instant.now().toString())) }
+            null
+        } catch (e: Exception) { "Nie udało się zapisać na serwerze – spróbuj później" }
+    }
+
+    suspend fun ranking(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
+        runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "gym_ranking") }) }.getOrNull()
+    }
+
+    private fun uploadStatsLocked(ctx: Context, s: Store) {
+        val uid = s.userId ?: return
+        val st = GymStats.compute(ctx).summary()
+        val str = st.toString()
+        if (str == s.statsSent) return
+        withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", JSONObject().put("stats", st)) }
+        s.statsSent = str
+    }
+
     suspend fun syncGym(ctx: Context) = withContext(Dispatchers.IO) {
-        lock.withLock { runCatching { syncGymLocked(Store(ctx)) } }
+        lock.withLock { runCatching { syncGymLocked(Store(ctx)); uploadStatsLocked(ctx, Store(ctx)) } }
     }
 
     private fun syncGymLocked(s: Store) {
         if (!s.loggedIn) return
         val log = s.gymLog()
-        // 1) wyślij lokalne zmiany
         val up = JSONArray()
-        val keys = log.keys().asSequence().toList()
-        for (k in keys) {
-            val e = log.getJSONObject(k); if (!e.optBoolean("dirty")) continue
-            val (kind, day, ex) = k.split("|", limit = 3).let { Triple(it[0], it[1], it.getOrElse(2) { "" }) }
-            if (e.optBoolean("del")) {
-                withToken(s) { Supa.deleteGym(it, kind, day, ex) }
-                log.remove(k)
-            } else {
-                up.put(JSONObject().put("kind", kind).put("day", day).put("exercise", ex)
-                    .put("value", if (e.isNull("v")) JSONObject.NULL else e.getDouble("v"))
-                    .put("updated_at", Instant.now().toString()))
-            }
+        val pushed = HashMap<String, String>()
+        log.keys().forEach { k ->
+            val e = log.getJSONObject(k); if (!e.optBoolean("dirty")) return@forEach
+            pushed[k] = e.toString()
+            val (day, ex) = k.split("|", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+            up.put(JSONObject().put("day", day).put("ex", ex).put("data", e.optJSONObject("d") ?: JSONObject())
+                .put("deleted", e.optBoolean("del")).put("updated_at", Instant.now().toString()))
         }
-        if (up.length() > 0) withToken(s) { Supa.upsertGym(it, up) }
-        // 2) pobierz stan z serwera
-        val txt = withToken(s) { Supa.get(it, "brief_gym_log?select=kind,day,exercise,value&order=day.asc&limit=5000") }
-        val arr = JSONArray(txt)
+        if (up.length() > 0) withToken(s) { Supa.upsert(it, "gym_log", "user_id,day,ex", up) }
+        val arr = JSONArray(withToken(s) { Supa.get(it, "gym_log?select=day,ex,data&deleted=eq.false&order=day.asc&limit=10000") })
         val fresh = JSONObject()
         for (i in 0 until arr.length()) {
             val r = arr.getJSONObject(i)
-            val k = r.getString("kind") + "|" + r.getString("day") + "|" + r.optString("exercise", "")
-            fresh.put(k, JSONObject().put("v", if (r.isNull("value")) JSONObject.NULL else r.getDouble("value")))
+            fresh.put(r.getString("day") + "|" + r.getString("ex"), JSONObject().put("d", r.optJSONObject("data") ?: JSONObject()))
         }
+        // zmiany zrobione w trakcie synchronizacji zostają
+        val now = s.gymLog()
+        now.keys().forEach { k -> val e = now.getJSONObject(k); if (e.optBoolean("dirty") && pushed[k] != e.toString()) { if (e.optBoolean("del")) fresh.put(k, e) else fresh.put(k, e) } }
         s.saveGymLog(fresh)
     }
 
-    /* --- operacje lokalne (zapis natychmiast, synchronizacja w tle) --- */
-    private fun key(kind: String, day: LocalDate, ex: String = "") = "$kind|$day|$ex"
+    /* --- dziennik siłowni: zapis lokalny natychmiast, synchronizacja w tle --- */
+    private fun key(day: LocalDate, ex: String) = "$day|$ex"
 
-    fun isDone(ctx: Context, day: LocalDate): Boolean {
-        val e = Store(ctx).gymLog().optJSONObject(key("done", day)) ?: return false
-        return !e.optBoolean("del")
+    private fun data(ctx: Context, day: LocalDate, ex: String): JSONObject? {
+        val e = Store(ctx).gymLog().optJSONObject(key(day, ex)) ?: return null
+        return if (e.optBoolean("del")) null else e.optJSONObject("d") ?: JSONObject()
     }
 
-    fun setDone(ctx: Context, day: LocalDate, done: Boolean) = put(ctx, key("done", day), if (done) 1.0 else null, !done)
+    private fun put(ctx: Context, day: LocalDate, ex: String, d: JSONObject?) {
+        val s = Store(ctx); val log = s.gymLog()
+        log.put(key(day, ex), JSONObject().put("d", d ?: JSONObject()).put("del", d == null).put("dirty", true))
+        s.saveGymLog(log)
+    }
+
+    fun isDone(ctx: Context, day: LocalDate): Boolean = data(ctx, day, "_done") != null
+    fun setDone(ctx: Context, day: LocalDate, done: Boolean) =
+        put(ctx, day, "_done", if (done) JSONObject().put("w", GymPlan.get(ctx).workoutFor(day)?.id ?: "") else null)
 
     fun doneDays(ctx: Context): Set<LocalDate> {
         val log = Store(ctx).gymLog(); val out = HashSet<LocalDate>()
-        log.keys().forEach { k -> if (k.startsWith("done|") && !log.getJSONObject(k).optBoolean("del")) runCatching { out.add(LocalDate.parse(k.split("|")[1])) } }
+        log.keys().forEach { k -> if (k.endsWith("|_done") && !log.getJSONObject(k).optBoolean("del")) runCatching { out.add(LocalDate.parse(k.substringBefore("|"))) } }
         return out
     }
 
-    fun kg(ctx: Context, day: LocalDate, ex: String): Double? {
-        val e = Store(ctx).gymLog().optJSONObject(key("kg", day, ex)) ?: return null
-        return if (e.optBoolean("del") || e.isNull("v")) null else e.getDouble("v")
-    }
+    fun sets(ctx: Context, day: LocalDate, ex: String): List<SetE> =
+        data(ctx, day, ex)?.optJSONArray("sets")?.let { a -> (0 until a.length()).map { SetE.of(a.getJSONObject(it)) } } ?: emptyList()
 
-    fun lastKgBefore(ctx: Context, day: LocalDate, ex: String): Double? {
-        val log = Store(ctx).gymLog(); var best: Pair<LocalDate, Double>? = null
+    fun setSets(ctx: Context, day: LocalDate, ex: String, list: List<SetE>) =
+        put(ctx, day, ex, if (list.isEmpty()) null else JSONObject().put("sets", JSONArray(list.map { it.json() })))
+
+    /** Ćwiczenia dodane poza planem w danym dniu. */
+    fun extras(ctx: Context, day: LocalDate): List<String> =
+        data(ctx, day, "_extra")?.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+    fun setExtras(ctx: Context, day: LocalDate, ids: List<String>) =
+        put(ctx, day, "_extra", if (ids.isEmpty()) null else JSONObject().put("ids", JSONArray(ids)))
+
+    /** Ostatnie serie przed danym dniem (do podpowiedzi „Ostatnio”). */
+    fun lastBefore(ctx: Context, day: LocalDate, ex: String): Pair<LocalDate, List<SetE>>? {
+        val log = Store(ctx).gymLog(); var best: Pair<LocalDate, List<SetE>>? = null
         log.keys().forEach { k ->
-            val parts = k.split("|", limit = 3)
-            if (parts.size == 3 && parts[0] == "kg" && parts[2] == ex) {
-                val d = runCatching { LocalDate.parse(parts[1]) }.getOrNull() ?: return@forEach
-                val e = log.getJSONObject(k)
-                if (d.isBefore(day) && !e.optBoolean("del") && !e.isNull("v") && (best == null || d.isAfter(best!!.first))) best = d to e.getDouble("v")
-            }
+            if (!k.endsWith("|$ex")) return@forEach
+            val d = runCatching { LocalDate.parse(k.substringBefore("|")) }.getOrNull() ?: return@forEach
+            val e = log.getJSONObject(k); if (e.optBoolean("del") || !d.isBefore(day)) return@forEach
+            val a = e.optJSONObject("d")?.optJSONArray("sets") ?: return@forEach
+            if (best == null || d.isAfter(best!!.first)) best = d to (0 until a.length()).map { SetE.of(a.getJSONObject(it)) }
         }
-        return best?.second
+        return best
     }
 
-    fun setKg(ctx: Context, day: LocalDate, ex: String, v: Double?) = put(ctx, key("kg", day, ex), v, v == null)
-
-    fun weights(ctx: Context): List<Pair<LocalDate, Double>> {
-        val log = Store(ctx).gymLog(); val out = ArrayList<Pair<LocalDate, Double>>()
+    /** Cała historia: ćwiczenie -> lista (dzień, serie) od najstarszego. */
+    fun history(ctx: Context): Map<String, List<Pair<LocalDate, List<SetE>>>> {
+        val log = Store(ctx).gymLog(); val out = HashMap<String, ArrayList<Pair<LocalDate, List<SetE>>>>()
         log.keys().forEach { k ->
-            if (k.startsWith("weight|")) { val e = log.getJSONObject(k); if (!e.optBoolean("del") && !e.isNull("v")) runCatching { out.add(LocalDate.parse(k.split("|")[1]) to e.getDouble("v")) } }
-        }
-        return out.sortedBy { it.first }
-    }
-
-    fun setWeight(ctx: Context, day: LocalDate, v: Double) = put(ctx, key("weight", day), v, false)
-
-    /* historia ciężarów: ćwiczenie -> lista (dzień, kg) od najstarszego */
-    fun kgHistory(ctx: Context): Map<String, List<Pair<LocalDate, Double>>> {
-        val log = Store(ctx).gymLog(); val out = HashMap<String, ArrayList<Pair<LocalDate, Double>>>()
-        log.keys().forEach { k ->
-            val parts = k.split("|", limit = 3)
-            if (parts.size == 3 && parts[0] == "kg") {
-                val e = log.getJSONObject(k)
-                if (!e.optBoolean("del") && !e.isNull("v")) runCatching { out.getOrPut(parts[2]) { ArrayList() }.add(LocalDate.parse(parts[1]) to e.getDouble("v")) }
-            }
+            val ex = k.substringAfter("|"); if (ex.startsWith("_")) return@forEach
+            val e = log.getJSONObject(k); if (e.optBoolean("del")) return@forEach
+            val d = runCatching { LocalDate.parse(k.substringBefore("|")) }.getOrNull() ?: return@forEach
+            val a = e.optJSONObject("d")?.optJSONArray("sets") ?: return@forEach
+            val list = (0 until a.length()).map { SetE.of(a.getJSONObject(it)) }.filter { it.kg != null || it.r != null }
+            if (list.isNotEmpty()) out.getOrPut(ex) { ArrayList() }.add(d to list)
         }
         return out.mapValues { it.value.sortedBy { p -> p.first } }
     }
 
-    /* odhaczanie pojedynczych ćwiczeń */
-    fun isExDone(ctx: Context, day: LocalDate, ex: String): Boolean {
-        val e = Store(ctx).gymLog().optJSONObject(key("ex", day, ex)) ?: return false
-        return !e.optBoolean("del")
+    fun weights(ctx: Context): List<Pair<LocalDate, Double>> {
+        val log = Store(ctx).gymLog(); val out = ArrayList<Pair<LocalDate, Double>>()
+        log.keys().forEach { k ->
+            if (!k.endsWith("|_weight")) return@forEach
+            val e = log.getJSONObject(k); if (e.optBoolean("del")) return@forEach
+            val v = e.optJSONObject("d")?.optDouble("kg") ?: return@forEach
+            if (!v.isNaN()) runCatching { out.add(LocalDate.parse(k.substringBefore("|")) to v) }
+        }
+        return out.sortedBy { it.first }
     }
-    fun setExDone(ctx: Context, day: LocalDate, ex: String, on: Boolean) = put(ctx, key("ex", day, ex), if (on) 1.0 else null, !on)
 
-    private fun put(ctx: Context, k: String, v: Double?, del: Boolean) {
-        val s = Store(ctx); val log = s.gymLog()
-        log.put(k, JSONObject().put("v", v ?: JSONObject.NULL).put("del", del).put("dirty", true))
-        s.saveGymLog(log)
-    }
+    fun setWeight(ctx: Context, day: LocalDate, v: Double) = put(ctx, day, "_weight", JSONObject().put("kg", v))
+
+    fun bodyWeight(ctx: Context): Double = weights(ctx).lastOrNull()?.second ?: Store(ctx).profile()?.weight ?: 70.0
 }
