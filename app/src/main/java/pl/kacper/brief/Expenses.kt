@@ -60,81 +60,6 @@ object Cats {
     }
 }
 
-/* ---------- Odczyt powiadomień Portfela Google ---------- */
-object WalletParser {
-    private val sym = "(zł|zl|PLN|EUR|€|USD|\\$|GBP|£|CZK|Kč)"
-    private val num = "(\\d{1,3}(?:[ \\u00A0.]\\d{3})*(?:[,.]\\d{1,2})?|\\d+(?:[,.]\\d{1,2})?)"
-    private val after = Regex("$num\\s*$sym", RegexOption.IGNORE_CASE)
-    private val before = Regex("$sym\\s*$num", RegexOption.IGNORE_CASE)
-    private val cardDigits = Regex("[•*·.]{1,4}\\s*\\d{2,4}")
-
-    data class Parsed(val amount: Double, val currency: String, val merchant: String)
-
-    fun clean(s: String) = cardDigits.replace(s, "").replace(Regex("\\s+"), " ").trim()
-
-    private fun toNum(s: String): Double? {
-        var t = s.replace(" ", "").replace(" ", "")
-        if (t.contains(',') && t.contains('.')) t = t.replace(".", "").replace(',', '.')
-        else if (t.contains(',')) t = t.replace(',', '.')
-        else if (Regex("\\.\\d{3}$").containsMatchIn(t)) t = t.replace(".", "")
-        return t.toDoubleOrNull()
-    }
-
-    private fun cur(s: String) = when (s.lowercase()) { "zł", "zl", "pln" -> "PLN"; "€", "eur" -> "EUR"; "$", "usd" -> "USD"; "£", "gbp" -> "GBP"; "kč", "czk" -> "CZK"; else -> s.uppercase() }
-
-    fun parse(title: String, text: String): Parsed? {
-        val all = "$title\n$text"
-        // pomiń zwroty, odrzucone i informacyjne
-        val low = all.lowercase()
-        if (listOf("odrzucon", "declined", "nie udało", "failed", "zwrot", "refund").any { low.contains(it) }) return null
-        val m1 = after.find(all); val m2 = before.find(all)
-        val (amountStr, curStr, hit) = when {
-            m1 != null -> Triple(m1.groupValues[1], m1.groupValues[2], m1)
-            m2 != null -> Triple(m2.groupValues[2], m2.groupValues[1], m2)
-            else -> return null
-        }
-        val amount = toNum(amountStr) ?: return null
-        if (amount <= 0 || amount > 100000) return null
-        // sprzedawca: tytuł, chyba że to nazwa aplikacji albo sama kwota
-        var merchant = clean(title)
-        if (merchant.isBlank() || merchant.contains(hit.value) || merchant.lowercase().contains("google") || merchant.lowercase().contains("wallet") || merchant.lowercase().contains("portfel")) {
-            val t = clean(text).replace(hit.value, "").replace(Regex("(?i)(zapłacono|zapłaciłeś|płatność|payment|paid|w |at |kartą|with|card|visa|mastercard)"), " ")
-            merchant = t.replace(Regex("\\s+"), " ").trim(' ', '-', '·', ',', '.')
-        }
-        if (merchant.isBlank()) merchant = "Płatność telefonem"
-        return Parsed(amount, cur(curStr), merchant.take(60))
-    }
-}
-
-class WalletListener : NotificationListenerService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        sbn ?: return
-        if (sbn.packageName !in WALLET_PACKAGES) return
-        val ex = sbn.notification?.extras ?: return
-        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-        val text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
-        val ctx = applicationContext
-        Exp.logRaw(ctx, WalletParser.clean(title), WalletParser.clean(text))
-        val p = WalletParser.parse(title, text) ?: return
-        val whenMs = sbn.notification.`when`.takeIf { it > 0 } ?: sbn.postTime
-        val id = "w-" + sha1(sbn.key + "|" + whenMs).take(20)
-        Exp.add(ctx, id, whenMs, p.amount, p.currency, p.merchant, Cats.guess(p.merchant), "wallet")
-        scope.launch { Exp.sync(ctx) }
-    }
-
-    companion object {
-        val WALLET_PACKAGES = setOf("com.google.android.apps.walletnfcrel", "com.google.android.apps.nbu.paisa.user")
-        fun enabled(ctx: Context): Boolean {
-            val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
-            val me = ComponentName(ctx, WalletListener::class.java).flattenToString()
-            return flat.split(":").any { it == me }
-        }
-        fun sha1(s: String): String = MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
-    }
-}
-
 /* ---------- Magazyn wydatków + synchronizacja z Supabase ---------- */
 class Expense(val id: String, val ts: Long, val amount: Double, val currency: String, val merchant: String, val category: String, val source: String) {
     val date: LocalDate get() = Instant.ofEpochMilli(ts).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -175,18 +100,6 @@ object Exp {
     fun delete(ctx: Context, id: String) {
         val o = load(ctx); val e = o.optJSONObject(id) ?: return
         e.put("del", true).put("dirty", true); save(ctx, o)
-    }
-
-    fun logRaw(ctx: Context, title: String, text: String) {
-        val p = prefs(ctx); val a = runCatching { JSONArray(p.getString("expRaw", "[]")) }.getOrDefault(JSONArray())
-        val n = JSONArray(); n.put(JSONObject().put("t", title.take(80)).put("x", text.take(160)).put("at", System.currentTimeMillis()))
-        for (i in 0 until minOf(4, a.length())) n.put(a.get(i))
-        p.edit().putString("expRaw", n.toString()).apply()
-    }
-
-    fun raw(ctx: Context): List<Triple<String, String, Long>> {
-        val a = runCatching { JSONArray(prefs(ctx).getString("expRaw", "[]")) }.getOrDefault(JSONArray())
-        return (0 until a.length()).map { val o = a.getJSONObject(it); Triple(o.optString("t"), o.optString("x"), o.optLong("at")) }
     }
 
     private val JSONT = "application/json; charset=utf-8".toMediaType()

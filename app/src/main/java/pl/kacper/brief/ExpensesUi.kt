@@ -49,10 +49,9 @@ fun ExpensesMiniCard(open: () -> Unit) {
     val todaySum = list.filter { it.date == today }.sumOf { it.amount }
     val month = list.filter { YearMonth.from(it.date) == ym }
     val monthSum = month.sumOf { it.amount }
-    val enabled = remember { WalletListener.enabled(ctx) }
-    CardBox("Wydatki", if (enabled) "z Portfela Google" else "włącz odczyt →") {
+    CardBox("Wydatki", "dodaj →") {
         Column(Modifier.clickable { open() }) {
-            if (!enabled && list.isEmpty()) { P("Wydatki z płatności telefonem zapiszą się same po włączeniu odczytu powiadomień (Finanse → Wydatki).", size = 13); return@Column }
+            if (list.isEmpty()) { P("Dodawaj wydatki w Finanse → Wydatki albo widżetem „Szybki wydatek” na ekranie głównym.", size = 13); return@Column }
             Row {
                 Column(Modifier.weight(1f)) { Text("Dziś", fontSize = 12.sp, color = Soft); Text(zl(todaySum), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink) }
                 Column(Modifier.weight(1f)) { Text(ym.format(DateTimeFormatter.ofPattern("LLLL", PLE)).replaceFirstChar { it.uppercase() }, fontSize = 12.sp, color = Soft); Text(zl0(monthSum), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink) }
@@ -72,45 +71,11 @@ fun CatBar(items: List<Expense>) {
     }
 }
 
-/* pełna sekcja w „Więcej” */
+/* pełna sekcja w Finanse → Wydatki */
 fun LazyListScope.expensesSection(tick: Int, changed: () -> Unit) {
-    item(key = "exp-setup-$tick") { ExpSetupCard() }
     item(key = "exp-month-$tick") { ExpMonthCard() }
     item(key = "exp-add-$tick") { ExpAddCard(changed) }
     item(key = "exp-list-$tick") { ExpListCard(changed) }
-}
-
-@Composable
-fun ExpSetupCard() {
-    val ctx = LocalContext.current
-    var enabled by remember { mutableStateOf(WalletListener.enabled(ctx)) }
-    var showRaw by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(2000); enabled = WalletListener.enabled(ctx) } }
-    CardBox("Odczyt płatności z Portfela Google", if (enabled) "włączony ✓" else "wyłączony") {
-        if (!enabled) {
-            P("Aplikacja czyta tylko powiadomienia Portfela Google o płatnościach (kwota i sklep). Inne powiadomienia ignoruje. Wydatki trafiają do Twojej prywatnej bazy.", size = 13)
-            Labeled("1. ", "Stuknij „Informacje o aplikacji” → menu ⋮ w prawym górnym rogu → „Zezwól na ustawienia z ograniczeniami” (Android blokuje to dla aplikacji spoza Sklepu Play). Jeśli tej opcji nie ma, przejdź od razu do kroku 2.")
-            Labeled("2. ", "Stuknij „Dostęp do powiadomień” → włącz „Poranny brief” → potwierdź.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
-                ActionChip("Informacje o aplikacji") {
-                    runCatching { ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
-                ActionChip("Dostęp do powiadomień") {
-                    runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }
-            }
-        } else {
-            P("Każda płatność telefonem zapisze się sama. Płatności kartą fizyczną, w internecie i gotówką dopisz ręcznie niżej.", size = 13)
-        }
-        val raw = Exp.raw(ctx)
-        if (raw.isNotEmpty()) {
-            Text(if (showRaw) "▾ Ostatnie powiadomienia z Portfela" else "▸ Ostatnie powiadomienia z Portfela (gdyby coś się nie zapisało)", fontSize = 12.sp, color = Wine,
-                modifier = Modifier.padding(top = 10.dp).clickable { showRaw = !showRaw })
-            if (showRaw) raw.forEach { (t, x, at) ->
-                Text(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d.MM HH:mm")) + " · " + t + " · " + x, fontSize = 11.sp, color = Soft, modifier = Modifier.padding(top = 4.dp))
-            }
-        }
-    }
 }
 
 @Composable
