@@ -214,6 +214,7 @@ fun SetupScreen(wizard: Boolean, onDone: () -> Unit, onLogout: (() -> Unit)? = n
                     }
                     P("Zalogowano jako " + store.email, Mute, 12)
                     if (onLogout != null) TextButton(onClick = onLogout) { Text("Wyloguj", color = Down) }
+                    if (!wizard) DiagnoseRow()
                 }
             }
             err?.let { Note(it) }
@@ -247,5 +248,22 @@ fun CityPicker(city: String, onPick: (Place) -> Unit) {
     res.forEach { pl ->
         Text(pl.name + if (pl.region.isNotBlank()) " · " + pl.region else "", fontSize = 14.sp, color = Ink,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(pl); res = emptyList(); q = "" }.padding(vertical = 9.dp, horizontal = 4.dp))
+    }
+}
+
+
+@Composable
+fun DiagnoseRow() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var res by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        TextButton(onClick = { busy = true; res = null; scope.launch { res = Repo.diagnose(ctx); busy = false } }, enabled = !busy) {
+            Text(if (busy) "Sprawdzam połączenie…" else "Sprawdź połączenie z serwerem")
+        }
+        val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+        Text("Wersja aplikacji: v$v", fontSize = 12.sp, color = Mute)
+        res?.let { Text(it, fontSize = 12.sp, color = if (it.contains("BŁĄD")) Down else Soft, modifier = Modifier.padding(top = 4.dp)) }
     }
 }

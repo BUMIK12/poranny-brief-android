@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -255,8 +256,8 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
     var msg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var prof by remember { mutableStateOf(store.profile()) }
-    var tabKey by remember { mutableStateOf("start") }
-    var subKey by remember { mutableStateOf<String?>(null) }
+    var tabKey by rememberSaveable { mutableStateOf("start") }
+    var subKey by rememberSaveable { mutableStateOf<String?>(null) }
     var gymTick by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     val tabs = buildTabs(prof)

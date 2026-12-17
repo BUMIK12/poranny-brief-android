@@ -303,6 +303,16 @@ class SetE(val kg: Double?, val r: Int?) {
 /* ---------- Repozytorium: logika i synchronizacja ---------- */
 object Repo {
     private val lock = Mutex()
+    /** Ostatni błąd połączenia (pokazywany w aplikacji, żeby było wiadomo, co nie działa). */
+    @Volatile var lastNetError: String? = null
+    fun errText(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "Brak internetu albo serwer nieosiągalny (DNS)"
+        is java.net.SocketTimeoutException -> "Serwer nie odpowiada (timeout)"
+        is javax.net.ssl.SSLException -> "Błąd bezpiecznego połączenia: " + (e.message ?: "")
+        is Supa.AuthException -> "Sesja: " + (e.message ?: "")
+        else -> e.javaClass.simpleName + ": " + (e.message ?: "")
+    }.take(160)
+    private inline fun <T> net(f: () -> T): T? = try { f().also { lastNetError = null } } catch (e: Exception) { lastNetError = errText(e); null }
 
     private fun token(s: Store): String {
         val now = System.currentTimeMillis() / 1000
@@ -360,7 +370,8 @@ object Repo {
                 if (e.message != "401") s.logout()
                 s.lastError = e.message; e.message
             } catch (e: Exception) {
-                s.lastError = "Brak połączenia"; "Brak połączenia – pokazuję zapisane dane"
+                lastNetError = errText(e)
+                s.lastError = lastNetError; "Brak połączenia – pokazuję zapisane dane (" + lastNetError + ")"
             }
         }
     }
@@ -385,20 +396,20 @@ object Repo {
     }
 
     suspend fun friends(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
-        runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "my_friends") }) }.getOrNull()
+        net { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "my_friends") }) }
     }
 
     /** Osoby w aplikacji ze statusem znajomości: friend / sent / received / none. */
     suspend fun people(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
-        runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "people") }) }.getOrNull()
+        net { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "people") }) }
     }
 
     suspend fun inviteFriend(ctx: Context, code: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "invite_friend", JSONObject().put("code", code)) }).optBoolean("ok") }.getOrDefault(false)
+        net { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "invite_friend", JSONObject().put("code", code)) }).optBoolean("ok") } ?: false
     }
 
     suspend fun answerFriend(ctx: Context, code: String, accept: Boolean): Boolean = withContext(Dispatchers.IO) {
-        runCatching { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "answer_friend", JSONObject().put("code", code).put("accept", accept)) }).optBoolean("ok") }.getOrDefault(false)
+        net { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "answer_friend", JSONObject().put("code", code).put("accept", accept)) }).optBoolean("ok") } ?: false
     }
 
     suspend fun removeFriend(ctx: Context, code: String) = withContext(Dispatchers.IO) {
@@ -413,11 +424,23 @@ object Repo {
             withToken(s) { Supa.uploadAvatar(it, uid, jpg) }
             val url = "${Supa.URL}/storage/v1/object/public/avatars/$uid/avatar.jpg?v=${System.currentTimeMillis() / 1000}"
             saveProfile(ctx, JSONObject().put("avatar_url", url))
-        } catch (e: Exception) { "Nie udało się wysłać zdjęcia: " + (e.message ?: e.javaClass.simpleName).take(120) }
+        } catch (e: Exception) { "Nie udało się wysłać zdjęcia — " + errText(e) }
+    }
+
+    /** Test połączenia do ustawień: token, odczyt profilu i Storage. */
+    suspend fun diagnose(ctx: Context): String = withContext(Dispatchers.IO) {
+        val s = Store(ctx); val out = StringBuilder()
+        out.append("Konto: ").append(s.email ?: "–").append("\n")
+        try { val t = token(s); out.append("Token: OK\n")
+            val p = JSONArray(Supa.get(t, "profiles?select=name,friend_code"))
+            out.append("Profil: ").append(if (p.length() > 0) "OK (" + p.getJSONObject(0).optString("name") + ")" else "brak wiersza").append("\n")
+            out.append("Osoby w aplikacji: ").append(JSONArray(Supa.rpc(t, "people")).length()).append("\n")
+        } catch (e: Exception) { out.append("BŁĄD: ").append(errText(e)).append("\n") }
+        out.toString().trim()
     }
 
     suspend fun ranking(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
-        runCatching { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "gym_ranking") }) }.getOrNull()
+        net { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "gym_ranking") }) }
     }
 
     private fun uploadStatsLocked(ctx: Context, s: Store) {

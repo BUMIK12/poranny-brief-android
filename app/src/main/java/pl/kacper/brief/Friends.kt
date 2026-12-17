@@ -49,6 +49,9 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+/** Zakres na zadania, które mają się dokończyć nawet po zmianie ekranu (np. wysyłka zdjęcia). */
+val AppScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
+
 /* ===================== ZDJĘCIA PROFILOWE ===================== */
 object Avatars {
     private val mem = LruCache<String, ImageBitmap>(30)
@@ -115,10 +118,14 @@ fun MyProfileCard(changed: () -> Unit) {
     var msg by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) { busy = true; msg = null
-            scope.launch {
-                val jpg = withContext(Dispatchers.IO) { Avatars.prepare(ctx, uri) }
-                msg = if (jpg == null) "Nie udało się odczytać tego zdjęcia — spróbuj innego" else Repo.uploadAvatar(ctx, jpg)
-                prof = Store(ctx).profile(); busy = false; changed()
+            val app = ctx.applicationContext
+            AppScope.launch {
+                val jpg = withContext(Dispatchers.IO) { Avatars.prepare(app, uri) }
+                val err = if (jpg == null) "Nie udało się odczytać tego zdjęcia — spróbuj innego" else Repo.uploadAvatar(app, jpg)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(app, err ?: "Zdjęcie profilowe zapisane ✓", if (err == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                    msg = err; prof = Store(app).profile(); busy = false; changed()
+                }
             }
         }
     }
@@ -162,7 +169,9 @@ fun FriendsCard(tick: Int) {
     var ver by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<JSONObject?>(null) }
-    LaunchedEffect(ver, tick) { people = Repo.people(ctx); friends = Repo.friends(ctx) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(ver, tick) { loading = true; people = Repo.people(ctx); err = Repo.lastNetError; friends = Repo.friends(ctx); err = err ?: Repo.lastNetError; loading = false }
     fun act(code: String, f: suspend () -> Unit) { busy = code; scope.launch { f(); busy = null; ver++ } }
     val all = people?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
     val received = all?.filter { it.optString("status") == "received" } ?: emptyList()
@@ -185,9 +194,16 @@ fun FriendsCard(tick: Int) {
     }
     if (received.isNotEmpty()) Spacer(Modifier.height(12.dp))
 
+    err?.let { e ->
+        CardBox("Problem z połączeniem") {
+            P(e, Down, 13)
+            Text("↻ Spróbuj ponownie", color = Wine, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp).clickable { ver++ })
+        }
+        Spacer(Modifier.height(12.dp))
+    }
     CardBox("Twoi znajomi", friends?.let { "${it.length()}" }) {
         val a = friends
-        if (a == null) P("Ładuję…", Mute, 12)
+        if (a == null) P(if (loading) "Ładuję…" else "Nie udało się pobrać listy.", Mute, 12)
         else if (a.length() == 0) P("Nie masz jeszcze znajomych. Zaproś kogoś z listy poniżej — gdy potwierdzi, zobaczycie się w rankingu.", size = 13)
         else for (i in 0 until a.length()) {
             val o = a.getJSONObject(i); val st = o.optJSONObject("stats")
@@ -206,7 +222,7 @@ fun FriendsCard(tick: Int) {
     }
     Spacer(Modifier.height(12.dp))
     CardBox("Osoby w aplikacji", "zaproś jednym kliknięciem") {
-        if (all == null) P("Ładuję…", Mute, 12)
+        if (all == null) P(if (loading) "Ładuję…" else "Nie udało się pobrać listy.", Mute, 12)
         else if (all.isEmpty()) {
             P("Nikt poza Tobą nie ma jeszcze konta. Wyślij kolegom aplikację — gdy się zarejestrują, pojawią się tutaj i zaprosisz ich jednym kliknięciem.", size = 13)
             Button(onClick = {
