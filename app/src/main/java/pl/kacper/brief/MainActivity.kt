@@ -124,6 +124,10 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         RefreshWorker.schedule(this)
+        SocialWorker.schedule(this)
+        ReminderWorker.schedule(this)
+        Notif.channels(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !Notif.allowed(this)) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 77)
         setContent { Root() }
     }
 
@@ -188,6 +192,7 @@ fun LoginScreen(onDone: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store(ctx) }
     val scope = rememberCoroutineScope()
+    var forgot by remember { mutableStateOf(false) }
     var register by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf(store.email) }
@@ -231,7 +236,57 @@ fun LoginScreen(onDone: () -> Unit) {
             TextButton(onClick = { register = !register; err = null }, modifier = Modifier.fillMaxWidth()) {
                 Text(if (register) "Mam już konto — zaloguj" else "Nie masz konta? Załóż je")
             }
+            if (!register) TextButton(onClick = { forgot = true }, modifier = Modifier.fillMaxWidth()) { Text("Nie pamiętam hasła", color = Mute) }
         }
+    }
+    if (forgot) ResetPasswordDialog(email) { forgot = false }
+}
+
+@Composable
+fun ResetPasswordDialog(email0: String, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var email by remember { mutableStateOf(email0) }
+    var code by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var ok by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("Nowe hasło") },
+        text = {
+            Column {
+                if (ok) { Text("✓ Hasło zmienione. Zaloguj się nowym hasłem.", color = Up); return@Column }
+                Text("Wpisz kod odzyskiwania (12 znaków), który zapisałeś w Ustawieniach → Hasło i bezpieczeństwo.", fontSize = 13.sp, color = Soft)
+                OutlinedTextField(email, { email = it.trim() }, singleLine = true, label = { Text("E-mail") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                OutlinedTextField(code, { code = it.uppercase().take(14) }, singleLine = true, label = { Text("Kod, np. ABCD-EFGH-JKLM") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                OutlinedTextField(pass, { pass = it }, singleLine = true, label = { Text("Nowe hasło (min. 8 znaków)") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                msg?.let { Text(it, color = Down, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                Text("Nie masz kodu? Poproś Kacpra — może ustawić Ci nowe hasło.", fontSize = 11.sp, color = Mute, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {
+            if (ok) TextButton(onClick = onDismiss) { Text("OK") }
+            else TextButton(enabled = !busy && email.contains("@") && code.filter { it.isLetterOrDigit() }.length == 12 && pass.length >= 8, onClick = {
+                busy = true; scope.launch { msg = Repo.resetPassword(email, code, pass); ok = msg == null; busy = false }
+            }) { Text(if (busy) "Chwila…" else "Ustaw hasło") }
+        },
+        dismissButton = { if (!ok) TextButton(onClick = onDismiss) { Text("Anuluj") } })
+}
+
+/** Na Starcie: przypomnienie o kodzie odzyskiwania, dopóki go nie ma. */
+@Composable
+fun SecureBanner(open: () -> Unit) {
+    val ctx = LocalContext.current
+    var has by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { has = Repo.hasRecoveryCode(ctx) }
+    if (has != false) return
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Gold.copy(alpha = .2f)).clickable { open() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("🔐", fontSize = 22.sp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text("Zabezpiecz konto", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
+            Text("Utwórz kod odzyskiwania — bez niego zapomnianego hasła nie da się odzyskać", fontSize = 12.sp, color = Soft)
+        }
+        Text("›", fontSize = 22.sp, color = Mute)
     }
 }
 
@@ -273,7 +328,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
     val go: (String) -> Unit = { v -> tabKey = v.substringBefore(":"); subKey = v.substringAfter(":", "").ifBlank { null } }
     val navReq = Nav.req.intValue
     LaunchedEffect(navReq) {
-        if (navReq >= 0) { go(when (navReq) { 2 -> "gym"; 3 -> "fin:exp"; 4 -> "kanal:social"; 5 -> "nauka"; else -> "start" }); Nav.req.intValue = -1 }
+        if (navReq >= 0) { go(when (navReq) { 2 -> "gym"; 3 -> "fin:exp"; 4 -> "kanal:social"; 5 -> "nauka"; 6 -> "gym:rank"; 7 -> "gym:train"; else -> "start" }); Nav.req.intValue = -1 }
     }
 
     fun reload(force: Boolean) {
@@ -291,9 +346,10 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
     // pogoda odświeża się sama co 15 minut, gdy aplikacja jest otwarta
     LaunchedEffect(Unit) { while (true) { delay(15 * 60_000L); wx = Weather.refresh(ctx) } }
 
+    ProfileNav.code.value?.let { c -> FriendProfileScreen(c) { ProfileNav.code.value = null } }
     val workoutAt = WorkoutNav.at.value
     if (workoutAt != null) {
-        WorkoutScreen(workoutAt) { WorkoutNav.at.value = null; gymTick++; scope.launch { Repo.syncGym(ctx); Widgets.updateAll(ctx) } }
+        WorkoutScreen(workoutAt, WorkoutNav.day.value) { WorkoutNav.at.value = null; gymTick++; scope.launch { Repo.syncGym(ctx); Widgets.updateAll(ctx) } }
         return
     }
     if (showSettings) {
@@ -325,6 +381,7 @@ fun MainScreen(theme: String, onTheme: (String) -> Unit, onLogout: () -> Unit) {
             msg?.let { m -> item { Note(m) } }
             if (curTab.key == "start") item(key = "upd") { UpdateBanner() }
             if (curTab.key == "start" && prof?.has("gym") == true) item(key = "inv") { InviteBanner { go("gym:rank") } }
+            if (curTab.key == "start") item(key = "sec") { SecureBanner { showSettings = true } }
             if (b == null && (curTab.key == "plan" || curTab.key == "kanal")) item { CardBox { P("Brak danych. Poranne zadanie zapisze tu brief po najbliższej aktualizacji (codziennie ok. 9:15).") } }
             val changed: () -> Unit = { gymTick++; scope.launch { Repo.syncGym(ctx); Widgets.updateAll(ctx) } }
             val expChanged: () -> Unit = { gymTick++; scope.launch { Exp.sync(ctx); Widgets.updateAll(ctx); gymTick++ } }
@@ -928,11 +985,13 @@ fun GymDayDetail(d: LocalDate, onChanged: () -> Unit = {}) {
         if (sel.isNotEmpty()) { Spacer(Modifier.height(6.dp)); SelectionBar(sel.size, { sel = emptySet() }) { Repo.removeFromDay(ctx, d, sel); sel = emptySet(); ver++; onChanged() } }
         ids.forEachIndexed { i, id ->
             ExRow(id, d, w?.ex?.firstOrNull { it.id == id }, sel.isNotEmpty(), id in sel,
-                onClick = { if (sel.isNotEmpty()) sel = if (id in sel) sel - id else sel + id else if (d == today) WorkoutNav.at.value = i },
+                onClick = { if (sel.isNotEmpty()) sel = if (id in sel) sel - id else sel + id else if (!d.isAfter(today)) WorkoutNav.open(todayIds(ctx, d).second.indexOf(id).coerceAtLeast(0), d) },
                 onLong = { if (editable) sel = if (id in sel) sel - id else sel + id })
         }
         if (editable && hide.isNotEmpty()) Text("↺ Przywróć usunięte z planu (${hide.size})", color = Mute, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp).clickable { Repo.setHidden(ctx, d, emptyList()); ver++; onChanged() })
-        if (d == today && ids.isNotEmpty() && sel.isEmpty()) Text("▶ Otwórz trening", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).clickable { WorkoutNav.at.value = 0 })
+        if (sel.isEmpty() && d == today && ids.isNotEmpty()) Text("▶ Otwórz trening", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).clickable { WorkoutNav.open(0) })
+        if (sel.isEmpty() && d.isBefore(today)) Text(if (ids.any { Repo.sets(ctx, d, it).isNotEmpty() }) "✎ Edytuj ten trening" else "✎ Uzupełnij ten trening", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.padding(top = 8.dp).clickable { WorkoutNav.open(0, d) })
     }
 }
 

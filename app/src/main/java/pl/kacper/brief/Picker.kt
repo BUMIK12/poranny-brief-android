@@ -175,6 +175,20 @@ fun ExerciseDetail(id: String, onDismiss: () -> Unit, onPick: (() -> Unit)? = nu
                     Text("Twój najlepszy: " + l.bestLabel + "  ", fontSize = 13.sp, color = Ink)
                     LevelChip(l.level, GymStats.eliteOver(e, l.value), small = true)
                 }
+                val hist = remember { GymStats.history(ctx, id) }
+                if (hist.isNotEmpty()) {
+                    Text(if (e.kind == "w") "Szacowany maks (kg) w czasie" else "Najlepszy wynik w czasie", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 14.dp))
+                    KgChart(hist.takeLast(20).map { it.day to Math.round(it.value * 10) / 10.0 })
+                    Text("Rekordy", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 10.dp))
+                    hist.filter { it.pr }.reversed().take(8).forEachIndexed { i, pt ->
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (i == 0) "🏆" else "•", fontSize = 13.sp, modifier = Modifier.width(24.dp))
+                            Text(pt.day.format(java.time.format.DateTimeFormatter.ofPattern("d.MM.yyyy")), fontSize = 12.sp, color = Soft, modifier = Modifier.width(84.dp))
+                            Text(pt.label + (if (e.kind == "w") " · maks ~" + fmtKg(Math.round(pt.value * 2) / 2.0) + " kg" else ""), fontSize = 13.sp, color = Ink, fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                    P("Treningi z tym ćwiczeniem: ${hist.size}", Mute, 11)
+                }
                 val a = e.a
                 if (a != null) {
                     Text("Co znaczą levele" + if (e.kind == "w" || e.kind == "carry") " (przy Twojej wadze ${fmtKg(bw)} kg)" else "", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 14.dp))

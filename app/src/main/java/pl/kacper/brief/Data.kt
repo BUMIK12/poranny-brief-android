@@ -58,6 +58,22 @@ object Supa {
         if (c != 200) throw AuthException(errMsg(text, "Nie udało się założyć konta ($c)"))
     }
 
+    /** Wywołanie funkcji serwera (edge function). */
+    fun fn(name: String, body: JSONObject, token: String? = null): JSONObject {
+        val b = Request.Builder().url("$URL/functions/v1/$name").header("apikey", KEY)
+        if (token != null) b.header("Authorization", "Bearer $token")
+        val (c, text) = call(b.post(body.toString().toRequestBody(JSONT)).build())
+        if (c !in 200..299) throw IOException(errMsg(text, "Błąd serwera ($c)"))
+        return runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+    }
+
+    fun changePassword(token: String, password: String) {
+        val (c, text) = call(Request.Builder().url("$URL/auth/v1/user").header("apikey", KEY).header("Authorization", "Bearer $token")
+            .put(JSONObject().put("password", password).toString().toRequestBody(JSONT)).build())
+        if (c == 401) throw AuthException("401")
+        if (c !in 200..299) throw IOException(errMsg(text, "Nie udało się zmienić hasła ($c)").let { if (it.contains("different", true)) "Nowe hasło musi być inne niż obecne" else it })
+    }
+
     fun refresh(refreshToken: String): JSONObject {
         val body = JSONObject().put("refresh_token", refreshToken).toString().toRequestBody(JSONT)
         val (code, text) = call(Request.Builder().url("$URL/auth/v1/token?grant_type=refresh_token").header("apikey", KEY).post(body).build())
@@ -128,6 +144,7 @@ class Profile(val o: JSONObject) {
     val onboarded: Boolean get() = o.optBoolean("onboarded")
     val avatar: String? get() = o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }
     val code: String get() = o.optString("friend_code").takeIf { it != "null" } ?: ""
+    val shareLifts: Boolean get() = o.optBoolean("share_lifts", true)
     val keyLifts: List<String> get() = gym.optJSONArray("key")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
 }
 
@@ -167,6 +184,19 @@ class Store(ctx: Context) {
     var profileJson: String?
         get() = p.getString("profile", null)
         set(v) { p.edit().putString("profile", v).apply() }
+    var remindOn: Boolean
+        get() = runCatching { p.getBoolean("remindOn", false) }.getOrDefault(false)
+        set(v) { p.edit().putBoolean("remindOn", v).apply() }
+    var remindMin: Int
+        get() = runCatching { p.getInt("remindMin", 17 * 60) }.getOrDefault(17 * 60)
+        set(v) { p.edit().putInt("remindMin", v).apply() }
+    /** Zapamiętany stan dla powiadomień (JSON): widziane zaproszenia, aktywność, miejsce w rankingu. */
+    var notifState: JSONObject
+        get() = runCatching { JSONObject(p.getString("notifState", "{}")!!) }.getOrDefault(JSONObject())
+        set(v) { p.edit().putString("notifState", v.toString()).apply() }
+    var profileSent: String?
+        get() = p.getString("pubSent", null)
+        set(v) { p.edit().putString("pubSent", v).apply() }
     var lastSync: Long
         get() = runCatching { p.getLong("sync", 0) }.getOrDefault(0)
         set(v) { p.edit().putLong("sync", v).apply() }
@@ -447,9 +477,58 @@ object Repo {
         val uid = s.userId ?: return
         val st = GymStats.compute(ctx).summary()
         val str = st.toString()
-        if (str == s.statsSent) return
-        withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", JSONObject().put("stats", st)) }
-        s.statsSent = str
+        if (str != s.statsSent) {
+            withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", JSONObject().put("stats", st)) }
+            s.statsSent = str
+        }
+        val pub = GymStats.publicProfile(ctx)
+        val ps = pub.toString()
+        if (ps != s.profileSent) {
+            withToken(s) { Supa.patch(it, "profiles", "user_id=eq.$uid", JSONObject().put("public_profile", pub)) }
+            s.profileSent = ps
+        }
+    }
+
+    /* ---------- profile znajomych, aktywność, reakcje ---------- */
+    suspend fun friendProfile(ctx: Context, code: String): JSONObject? = withContext(Dispatchers.IO) {
+        net { withToken(Store(ctx)) { Supa.rpc(it, "friend_profile", JSONObject().put("code", code)) }.let { t -> if (t.isBlank() || t == "null") null else JSONObject(t) } }
+    }
+
+    suspend fun feed(ctx: Context): JSONArray? = withContext(Dispatchers.IO) {
+        net { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "feed", JSONObject().put("lim", 40)) }) }
+    }
+
+    suspend fun react(ctx: Context, id: Long): Boolean? = withContext(Dispatchers.IO) {
+        net { JSONObject(withToken(Store(ctx)) { Supa.rpc(it, "react", JSONObject().put("activity", id)) }).optBoolean("on") }
+    }
+
+    suspend fun myReactions(ctx: Context, since: String): JSONArray? = withContext(Dispatchers.IO) {
+        net { JSONArray(withToken(Store(ctx)) { Supa.rpc(it, "my_reactions", JSONObject().put("since", since)) }) }
+    }
+
+    /** Wpis do aktywności znajomych po zakończonym treningu (jeden na dzień, nadpisywany). */
+    suspend fun postActivity(ctx: Context, day: LocalDate, data: JSONObject) = withContext(Dispatchers.IO) {
+        net { withToken(Store(ctx)) { Supa.upsert(it, "activity", "user_id,day,kind", JSONArray().put(JSONObject().put("day", day.toString()).put("kind", "workout").put("data", data).put("ts", Instant.now().toString()))) } }
+    }
+
+    /* ---------- hasło ---------- */
+    suspend fun newRecoveryCode(ctx: Context): Pair<String?, String?> = withContext(Dispatchers.IO) {
+        try { withToken(Store(ctx)) { t -> Supa.fn("recover", JSONObject().put("action", "new"), t) }.optString("code").takeIf { it.isNotBlank() } to null }
+        catch (e: Exception) { null to errText(e) }
+    }
+
+    suspend fun hasRecoveryCode(ctx: Context): Boolean? = withContext(Dispatchers.IO) {
+        net { withToken(Store(ctx)) { Supa.rpc(it, "has_recovery_code") }.trim() == "true" }
+    }
+
+    /** Ustawia nowe hasło kodem odzyskiwania (bez logowania). Zwraca błąd albo null. */
+    suspend fun resetPassword(email: String, code: String, password: String): String? = withContext(Dispatchers.IO) {
+        try { Supa.fn("recover", JSONObject().put("action", "reset").put("email", email.trim().lowercase()).put("code", code).put("password", password)); null }
+        catch (e: Exception) { e.message ?: "Nie udało się" }
+    }
+
+    suspend fun changePassword(ctx: Context, password: String): String? = withContext(Dispatchers.IO) {
+        try { withToken(Store(ctx)) { Supa.changePassword(it, password) }; null } catch (e: Exception) { if (e is Supa.AuthException) "Zaloguj się ponownie" else e.message ?: "Nie udało się" }
     }
 
     suspend fun syncGym(ctx: Context) = withContext(Dispatchers.IO) {
@@ -522,6 +601,11 @@ object Repo {
         data(ctx, day, "_hide")?.optJSONArray("ids")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
     fun setHidden(ctx: Context, day: LocalDate, ids: List<String>) =
         put(ctx, day, "_hide", if (ids.isEmpty()) null else JSONObject().put("ids", JSONArray(ids)))
+
+    /** Ćwiczenia, które mają zapisane serie danego dnia. */
+    fun loggedOn(ctx: Context, day: LocalDate): List<String> =
+        Store(ctx).gymLog().keys().asSequence().filter { it.startsWith("$day|") }.map { it.substringAfter('|') }
+            .filter { !it.startsWith("_") && sets(ctx, day, it).isNotEmpty() }.toList()
 
     fun addToDay(ctx: Context, day: LocalDate, id: String) {
         if (id in hidden(ctx, day)) setHidden(ctx, day, hidden(ctx, day) - id)

@@ -103,6 +103,7 @@ fun Avatar(url: String?, name: String, size: Dp = 44.dp, elite: Boolean = false)
 /* ===================== ZAKŁADKA ZNAJOMI ===================== */
 fun LazyListScope.gymFriends(tick: Int, changed: () -> Unit) {
     item(key = "f-me-$tick") { MyProfileCard(changed) }
+    item(key = "f-feed-$tick") { FeedCard(tick) }
     item(key = "f-add-$tick") { Column { FriendsCard(tick) } }
     item(key = "f-rank-$tick") { RankingCard(changed) }
 }
@@ -156,6 +157,16 @@ fun MyProfileCard(changed: () -> Unit) {
             }
         }
         if (!editing) P("Dotknij zdjęcia, żeby je zmienić. Widzą je tylko Twoi znajomi.", Mute, 11)
+        var share by remember { mutableStateOf(prof?.shareLifts ?: true) }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Pokazuj znajomym moje ciężary i wagę", fontSize = 14.sp, color = Ink, fontWeight = FontWeight.SemiBold)
+                Text(if (share) "Znajomi widzą Twoje wyniki w każdym ćwiczeniu" else "Znajomi widzą tylko rangę i level", fontSize = 11.sp, color = Soft)
+            }
+            Switch(checked = share, onCheckedChange = { v -> share = v; scope.launch { Repo.saveProfile(ctx, JSONObject().put("share_lifts", v)); changed() } })
+        }
+        Text("👁 Zobacz, jak widzą Cię znajomi", color = Wine, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 8.dp).clickable { prof?.code?.takeIf { it.isNotBlank() }?.let { ProfileNav.code.value = it } })
         msg?.let { P(it, Down, 12) }
     }
 }
@@ -208,7 +219,7 @@ fun FriendsCard(tick: Int) {
         else for (i in 0 until a.length()) {
             val o = a.getJSONObject(i); val st = o.optJSONObject("stats")
             val lv = st?.let { if (it.has("level") && !it.isNull("level")) it.optDouble("level") else null }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).clickable { ProfileNav.code.value = o.optString("friend_code") }, verticalAlignment = Alignment.CenterVertically) {
                 Avatar(o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, o.optString("name"), 42.dp, (lv ?: 0.0) >= 10)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(o.optString("name").ifBlank { "Bez nicku" }, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ink)
@@ -219,6 +230,7 @@ fun FriendsCard(tick: Int) {
                 Text("⋯", color = Mute, fontSize = 20.sp, modifier = Modifier.clip(CircleShape).clickable { removing = o }.padding(horizontal = 8.dp))
             }
         }
+        if (a != null && a.length() > 0) P("Dotknij znajomego, żeby zobaczyć jego profil i ciężary.", Mute, 11)
     }
     Spacer(Modifier.height(12.dp))
     CardBox("Osoby w aplikacji", "zaproś jednym kliknięciem") {
@@ -290,14 +302,28 @@ object Updates {
 fun UpdateBanner() {
     val ctx = LocalContext.current
     var upd by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var needPerm by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { upd = Updates.check(ctx) }
     val u = upd ?: return
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2E8B57), Color(0xFF3FAF73))))
-        .clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.second))) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Nowa wersja ${u.first}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Text("Dotknij, pobierz i zainstaluj — dane zostają", color = Color.White.copy(alpha = .85f), fontSize = 12.sp)
+    val prog = Updater.progress.floatValue
+    val err = Updater.error.value
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(Color(0xFF2E8B57), Color(0xFF3FAF73))))
+        .clickable(enabled = prog < 0) {
+            if (!Updater.canInstall(ctx)) { needPerm = true; Updater.openInstallPermission(ctx) }
+            else AppScope.launch { Updater.downloadAndInstall(ctx.applicationContext, u.second) }
+        }.padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Nowa wersja ${u.first}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(when {
+                    prog >= 0 -> "Pobieram… ${(prog * 100).toInt()}%"
+                    needPerm && !Updater.canInstall(ctx) -> "Włącz „Zezwalaj z tego źródła”, wróć i dotknij ponownie"
+                    else -> "Dotknij — pobiorę i otworzę instalację. Dane zostają."
+                }, color = Color.White.copy(alpha = .9f), fontSize = 12.sp)
+            }
+            Text(if (prog >= 0) "⏳" else "⬇", color = Color.White, fontSize = 22.sp)
         }
-        Text("⬇", color = Color.White, fontSize = 22.sp, textAlign = TextAlign.Center)
+        if (prog >= 0) LinearProgressIndicator(progress = { prog }, color = Color.White, trackColor = Color(0x33FFFFFF), modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(5.dp).clip(RoundedCornerShape(50)))
+        err?.let { Text(it, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
     }
 }

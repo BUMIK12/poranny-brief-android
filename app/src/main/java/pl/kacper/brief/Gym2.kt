@@ -35,6 +35,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -183,6 +185,49 @@ object GymStats {
         return GymResult(overall, rank(overall), cali, done.size, done.count { it.isAfter(m30) }, prs, streak, lifts, cats, keyLv.size)
     }
 
+    /** Szacowany maks w kg (dla ćwiczeń z ciężarem) albo wartość wyniku dla innych rodzajów. */
+    fun e1rm(st: SetE, ex: Ex?): Double = when (ex?.kind ?: "w") {
+        "w" -> { val kg = st.kg ?: 0.0; val r = st.r; if (r == null || r <= 1) kg else kg * (1 + r.coerceAtMost(15) / 30.0) }
+        "carry" -> st.kg ?: 0.0
+        "sk" -> (st.kg ?: 0.0).toInt() + (st.r ?: 0) / 20.0
+        else -> (st.r ?: 0).toDouble()
+    }
+
+    class PrPoint(val day: LocalDate, val value: Double, val label: String, val pr: Boolean)
+
+    /** Historia ćwiczenia: najlepsza seria każdego dnia i czy była rekordem. */
+    fun history(ctx: Context, id: String): List<PrPoint> {
+        val ex = Catalog.get(id); var best = 0.0
+        return (Repo.history(ctx)[id] ?: emptyList()).mapNotNull { (d, list) ->
+            val top = list.maxByOrNull { e1rm(it, ex) } ?: return@mapNotNull null
+            val v = e1rm(top, ex); val pr = v > best + 1e-9
+            if (pr) best = v
+            PrPoint(d, v, label(top, ex?.kind ?: "w"), pr)
+        }
+    }
+
+    /** Profil widoczny dla znajomych: najlepsze wyniki, ostatnie treningi, serie na partie z tygodnia. */
+    fun publicProfile(ctx: Context): JSONObject {
+        val r = compute(ctx); val plan = GymPlan.get(ctx); val hist = Repo.history(ctx)
+        val lifts = JSONObject()
+        r.lifts.forEach { (id, l) ->
+            val pts = history(ctx, id)
+            val top = hist[id]?.flatMap { d -> d.second.map { d.first to it } }?.maxByOrNull { e1rm(it.second, l.ex) }
+            lifts.put(id, JSONObject().put("b", l.bestLabel).put("lv", l.level?.let { Math.round(it * 10) / 10.0 } ?: JSONObject.NULL)
+                .put("v", Math.round(l.value * 1000) / 1000.0).put("e", Math.round((pts.maxOfOrNull { it.value } ?: 0.0) * 10) / 10.0)
+                .put("d", top?.first?.toString() ?: "").put("n", pts.size))
+        }
+        val recent = JSONArray()
+        Repo.doneDays(ctx).sortedDescending().take(8).forEach { d ->
+            var sets = 0; var vol = 0.0
+            hist.forEach { (id, days) -> days.firstOrNull { it.first == d }?.second?.let { l -> sets += l.size; if (Catalog.get(id)?.kind == "w") l.forEach { vol += (it.kg ?: 0.0) * (it.r ?: 0) } } }
+            recent.put(JSONObject().put("d", d.toString()).put("name", plan.workoutFor(d)?.name ?: "Trening").put("sets", sets).put("vol", Math.round(vol)))
+        }
+        val today = LocalDate.now()
+        val mus = JSONObject(); muscleSets(ctx, weekOf(today), today).forEach { (m, v) -> if (v >= 0.5) mus.put(m, Math.round(v * 10) / 10.0) }
+        return JSONObject().put("lifts", lifts).put("recent", recent).put("muscles", mus).put("keys", JSONArray(Store(ctx).profile()?.keyLifts ?: emptyList<String>()))
+    }
+
     /** Serie na partie mięśni w okresie (serie × udział mięśnia). */
     fun muscleSets(ctx: Context, from: LocalDate, to: LocalDate): Map<String, Double> {
         val out = HashMap<String, Double>()
@@ -266,13 +311,17 @@ fun muscleHint(ex: Ex?): String = ex?.mus?.entries?.sortedByDescending { it.valu
 /* =====================================================================
    ZAKŁADKA SIŁOWNIA: Trening · Postępy · Ranking
    ===================================================================== */
-object WorkoutNav { val at = mutableStateOf<Int?>(null) }
+object WorkoutNav {
+    val at = mutableStateOf<Int?>(null)
+    val day = mutableStateOf(LocalDate.now())
+    fun open(i: Int, d: LocalDate = LocalDate.now()) { day.value = d; at.value = i }
+}
 
 fun LazyListScope.gymTrain(tick: Int, changed: () -> Unit, openSettings: () -> Unit) {
     item(key = "g-today-$tick") { GymWorkoutCard(changed) }
     item(key = "g-cal-$tick") { GymCalendarCard() }
     item(key = "g-w-$tick") { WeightCard(changed) }
-    item(key = "g-plan-$tick") { GymPlanCard(openSettings) }
+    item(key = "g-plan-$tick") { GymPlanCard(openSettings, changed) }
     item(key = "g-atlas-t") { AtlasCard() }
 }
 
@@ -293,7 +342,8 @@ fun todayIds(ctx: Context, day: LocalDate): Pair<Workout?, List<String>> {
     val w = GymPlan.get(ctx).workoutFor(day)
     val extras = Repo.extras(ctx, day)
     val hide = Repo.hidden(ctx, day).toSet()
-    return w to ((w?.ex?.map { it.id }?.filter { it !in hide } ?: emptyList()) + extras.filter { e -> w?.ex?.none { it.id == e } ?: true }).distinct()
+    val logged = Repo.loggedOn(ctx, day)
+    return w to ((w?.ex?.map { it.id }?.filter { it !in hide } ?: emptyList()) + extras.filter { e -> w?.ex?.none { it.id == e } ?: true } + logged).distinct()
 }
 
 /** Pasek zaznaczania: liczba zaznaczonych, anuluj i usuń. */
@@ -351,7 +401,7 @@ fun GymWorkoutCard(changed: () -> Unit, compactTitle: Boolean = false) {
         if (ids.isNotEmpty() && sel.isEmpty()) {
             Spacer(Modifier.height(10.dp))
             Button(
-                onClick = { WorkoutNav.at.value = ids.indexOfFirst { Repo.sets(ctx, today, it).isEmpty() }.coerceAtLeast(0) },
+                onClick = { WorkoutNav.open(ids.indexOfFirst { Repo.sets(ctx, today, it).isEmpty() }.coerceAtLeast(0)) },
                 colors = if (done) ButtonDefaults.buttonColors(containerColor = Up.copy(alpha = .15f), contentColor = Up) else ButtonDefaults.buttonColors(),
                 modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)
             ) { Text(if (done) "✓ Trening zrobiony — otwórz" else if (logged > 0) "▶  Kontynuuj trening" else "▶  Rozpocznij trening", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
@@ -359,7 +409,7 @@ fun GymWorkoutCard(changed: () -> Unit, compactTitle: Boolean = false) {
         if (ids.isNotEmpty()) {
             ids.forEachIndexed { i, id ->
                 ExRow(id, today, w?.ex?.firstOrNull { it.id == id }, sel.isNotEmpty(), id in sel,
-                    onClick = { if (sel.isNotEmpty()) sel = if (id in sel) sel - id else sel + id else WorkoutNav.at.value = i },
+                    onClick = { if (sel.isNotEmpty()) sel = if (id in sel) sel - id else sel + id else WorkoutNav.open(i) },
                     onLong = { sel = if (id in sel) sel - id else sel + id })
             }
             if (sel.isEmpty()) Text("Przytrzymaj ćwiczenie, żeby je zaznaczyć i usunąć", fontSize = 11.sp, color = Mute, modifier = Modifier.padding(top = 6.dp))
@@ -624,7 +674,8 @@ fun RankingCard(changed: () -> Unit) {
             val lv = if (st.has("level") && !st.isNull("level")) st.optDouble("level") else null
             val elite = (lv ?: 0.0) >= 10
             Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (elite) ELITE_BG else if (me) WineL.copy(alpha = .6f) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                .background(if (elite) ELITE_BG else if (me) WineL.copy(alpha = .6f) else Color.Transparent)
+                .clickable { o.optString("friend_code").takeIf { it.isNotBlank() && it != "null" }?.let { ProfileNav.code.value = it } }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${i + 1}." }, fontSize = 18.sp, modifier = Modifier.width(30.dp))
                 Avatar(o.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" }, o.optString("name"), 40.dp, elite)
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -646,11 +697,13 @@ fun RankingCard(changed: () -> Unit) {
 
 /* ---------- plan ---------- */
 @Composable
-fun GymPlanCard(openSettings: () -> Unit) {
+fun GymPlanCard(openSettings: () -> Unit, changedPlan: () -> Unit = {}) {
     val ctx = LocalContext.current
     val plan = remember { GymPlan.get(ctx) }
     var open by remember { mutableStateOf<String?>(null) }
     var tipsOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    if (editing) PlanEditor { editing = false; changedPlan() }
     CardBox("Twój plan", "zmień →") {
         if (plan.isEmpty) P("Nie masz planu — dodajesz ćwiczenia w dniu treningu. Gotowe plany na 3, 4 i 5 dni wybierzesz w Ustawieniach.", size = 13)
         plan.workouts.values.forEach { w ->
@@ -671,7 +724,8 @@ fun GymPlanCard(openSettings: () -> Unit) {
             Text(if (tipsOpen) "▾ Wskazówki" else "▸ Wskazówki", fontSize = 13.sp, color = Wine, modifier = Modifier.padding(top = 6.dp).clickable { tipsOpen = !tipsOpen })
             if (tipsOpen) plan.tips.forEach { P("• $it", size = 13) }
         }
-        Text("Zmień plan, dni lub kluczowe ćwiczenia w Ustawieniach", color = Wine, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp).clickable { openSettings() })
+        if (!plan.isEmpty) Text("✎ Edytuj plan (ćwiczenia, kolejność, serie)", color = Wine, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp).clickable { editing = true })
+        Text("Gotowe plany, dni treningowe i kluczowe ćwiczenia zmienisz w Ustawieniach", color = Mute, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp).clickable { openSettings() })
     }
 }
 
@@ -689,4 +743,100 @@ fun AtlasCard() {
         Text("›", fontSize = 24.sp, color = Mute)
     }
     if (open) ExercisePicker(browse = true, onDismiss = { open = false })
+}
+
+
+/* ---------- edytor planu na stałe ---------- */
+private val RESTS = listOf("60 s", "90 s", "2 min", "2–3 min", "3–5 min")
+
+@Composable
+fun PlanEditor(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val pal = LocalPal.current
+    val scope = rememberCoroutineScope()
+    val gym = remember { JSONObject((Store(ctx).profile()?.gym ?: JSONObject()).toString()) }
+    val wo = remember { gym.optJSONObject("workouts") ?: JSONObject() }
+    val keys = remember { wo.keys().asSequence().toList() }
+    var cur by remember { mutableStateOf(keys.firstOrNull() ?: "") }
+    var ver by remember { mutableIntStateOf(0) }
+    var dirty by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf<Int?>(null) }
+    var picking by remember { mutableStateOf<Int?>(null) }   // -1 = dodaj, i = zamień
+    var msg by remember { mutableStateOf<String?>(null) }
+    fun exArr(): JSONArray = wo.optJSONObject(cur)?.optJSONArray("ex") ?: JSONArray().also { wo.optJSONObject(cur)?.put("ex", it) }
+    fun list(): List<JSONObject> { val a = exArr(); return (0 until a.length()).map { a.getJSONObject(it) } }
+    fun setList(l: List<JSONObject>) { wo.optJSONObject(cur)?.put("ex", JSONArray(l)); dirty = true; ver++ }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(if (pal.dark) Color(0xFF14101A) else Color(0xFFF7F1F2)).statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Edytuj plan", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Ink, modifier = Modifier.weight(1f))
+                Text("✕", fontSize = 22.sp, color = Soft, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onClose() }.padding(10.dp))
+            }
+            if (keys.isEmpty()) { P("Nie masz planu. Wybierz gotowy plan w Ustawieniach.", size = 14); return@Column }
+            FilterChipRow(keys.map { it to (wo.optJSONObject(it)?.optString("name", it) ?: it) }, cur) { cur = it; ver++ }
+            P("Zmiany dotyczą wszystkich przyszłych treningów „" + (wo.optJSONObject(cur)?.optString("name") ?: "") + "”. Strzałkami zmieniasz kolejność, dotknięcie otwiera szczegóły.", Mute, 12)
+            key(cur, ver) {
+                val l = list()
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+                    l.forEachIndexed { i, e ->
+                        val id = e.optString("id")
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(16.dp)).background(pal.card).clickable { edit = i }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ExIcon(id, 42.dp)
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(Catalog.name(id), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${e.optInt("s", 3)} × ${e.optString("r", "8–12")} · przerwa ${e.optString("rest", "90 s")}", fontSize = 12.sp, color = Soft)
+                            }
+                            Text("▲", color = if (i > 0) Wine else Mute.copy(alpha = .3f), fontSize = 16.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = i > 0) {
+                                setList(l.toMutableList().also { m -> val t = m[i]; m[i] = m[i - 1]; m[i - 1] = t }) }.padding(8.dp))
+                            Text("▼", color = if (i < l.size - 1) Wine else Mute.copy(alpha = .3f), fontSize = 16.sp, modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = i < l.size - 1) {
+                                setList(l.toMutableList().also { m -> val t = m[i]; m[i] = m[i + 1]; m[i + 1] = t }) }.padding(8.dp))
+                        }
+                    }
+                    Text("+ Dodaj ćwiczenie do planu", color = Wine, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(vertical = 14.dp).clickable { picking = -1 })
+                }
+                edit?.let { i -> l.getOrNull(i)?.let { e ->
+                    var sets by remember(i, ver) { mutableIntStateOf(e.optInt("s", 3)) }
+                    var reps by remember(i, ver) { mutableStateOf(e.optString("r", "8–12")) }
+                    var rest by remember(i, ver) { mutableStateOf(e.optString("rest", "90 s")) }
+                    AlertDialog(onDismissRequest = { edit = null },
+                        title = { Text(Catalog.name(e.optString("id"))) },
+                        text = {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Serie", fontSize = 14.sp, color = Ink, modifier = Modifier.weight(1f))
+                                    Text("−", fontSize = 24.sp, color = Wine, modifier = Modifier.clickable { sets = (sets - 1).coerceAtLeast(1) }.padding(horizontal = 14.dp))
+                                    Text("$sets", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+                                    Text("+", fontSize = 24.sp, color = Wine, modifier = Modifier.clickable { sets = (sets + 1).coerceAtMost(10) }.padding(horizontal = 14.dp))
+                                }
+                                OutlinedTextField(reps, { reps = it.take(12) }, singleLine = true, label = { Text("Powtórzenia, np. 8–12 albo 5") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                                Text("Przerwa", fontSize = 12.sp, color = Soft, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                                FilterChipRow(RESTS.map { it to it }, rest) { rest = it }
+                                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    Text("⇄ Zamień ćwiczenie", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { picking = i; edit = null })
+                                    Text("🗑 Usuń z planu", color = Down, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { setList(l.filterIndexed { j, _ -> j != i }); edit = null })
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { e.put("s", sets).put("r", reps.ifBlank { "8–12" }).put("rest", rest); setList(l); edit = null }) { Text("OK") } },
+                        dismissButton = { TextButton(onClick = { edit = null }) { Text("Anuluj") } })
+                } }
+            }
+            msg?.let { P(it, Down, 12) }
+            Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Anuluj") }
+                Button(onClick = {
+                    gym.put("workouts", wo)
+                    scope.launch { msg = Repo.saveProfile(ctx, JSONObject().put("gym", gym)); if (msg == null) onClose() }
+                }, enabled = dirty, modifier = Modifier.weight(1f).height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("Zapisz plan", fontWeight = FontWeight.Bold) }
+            }
+        }
+        picking?.let { pi ->
+            ExercisePicker(onDismiss = { picking = null }, onPick = { nid ->
+                val l = list().toMutableList()
+                if (pi < 0) l.add(JSONObject().put("id", nid).put("s", 3).put("r", "8–12").put("rest", "90 s"))
+                else l.getOrNull(pi)?.let { old -> l[pi] = JSONObject(old.toString()).put("id", nid).also { it.remove("n"); it.remove("alt") } }
+                setList(l); picking = null
+            })
+        }
+    }
 }

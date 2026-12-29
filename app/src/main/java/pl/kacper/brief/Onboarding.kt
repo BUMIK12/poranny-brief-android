@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -216,6 +217,10 @@ fun SetupScreen(wizard: Boolean, onDone: () -> Unit, onLogout: (() -> Unit)? = n
                     if (onLogout != null) TextButton(onClick = onLogout) { Text("Wyloguj", color = Down) }
                     if (!wizard) DiagnoseRow()
                 }
+                Spacer(Modifier.height(12.dp))
+                ReminderCard()
+                Spacer(Modifier.height(12.dp))
+                SecurityCard()
             }
             err?.let { Note(it) }
         }
@@ -265,5 +270,64 @@ fun DiagnoseRow() {
         val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
         Text("Wersja aplikacji: v$v", fontSize = 12.sp, color = Mute)
         res?.let { Text(it, fontSize = 12.sp, color = if (it.contains("BŁĄD")) Down else Soft, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+
+@Composable
+fun ReminderCard() {
+    val ctx = LocalContext.current
+    val st = remember { Store(ctx) }
+    var on by remember { mutableStateOf(st.remindOn) }
+    var min by remember { mutableIntStateOf(st.remindMin) }
+    fun save() { st.remindOn = on; st.remindMin = min; ReminderWorker.schedule(ctx) }
+    CardBox("Przypomnienie o treningu") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Powiadomienie w dni treningowe", fontSize = 14.sp, color = Ink, fontWeight = FontWeight.SemiBold)
+                Text("Tylko gdy trening na dziś nie jest jeszcze zrobiony", fontSize = 11.sp, color = Soft)
+            }
+            Switch(checked = on, onCheckedChange = { on = it; save() })
+        }
+        if (on) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Godzina:", fontSize = 14.sp, color = Ink, modifier = Modifier.weight(1f))
+            Text("−", fontSize = 24.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { min = (min - 15 + 1440) % 1440; save() }.padding(horizontal = 14.dp))
+            Text(String.format("%02d:%02d", min / 60, min % 60), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("+", fontSize = 24.sp, color = Wine, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { min = (min + 15) % 1440; save() }.padding(horizontal = 14.dp))
+        }
+        if (!Notif.allowed(ctx)) P("Powiadomienia są wyłączone dla aplikacji — włącz je w ustawieniach telefonu.", Down, 12)
+    }
+}
+
+@Composable
+fun SecurityCard() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var has by remember { mutableStateOf<Boolean?>(null) }
+    var code by remember { mutableStateOf<String?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var pass by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { has = Repo.hasRecoveryCode(ctx) }
+    CardBox("Hasło i bezpieczeństwo") {
+        Text("Kod odzyskiwania", fontSize = 14.sp, color = Ink, fontWeight = FontWeight.SemiBold)
+        P(when (has) { true -> "Masz ustawiony kod. Jeśli go zgubisz, wygeneruj nowy — stary przestanie działać."; false -> "Nie masz jeszcze kodu. Bez niego zapomnianego hasła nie da się odzyskać."; else -> "Sprawdzam…" }, if (has == false) Down else Soft, 12)
+        code?.let { c ->
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(Gold.copy(alpha = .18f)).padding(12.dp)) {
+                Text(c, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink, letterSpacing = 2.sp)
+                P("Zapisz go teraz (zrób zrzut ekranu albo przepisz). Pokazuję go tylko raz.", Ink, 12)
+                Text("Kopiuj", color = Wine, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp).clickable {
+                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("kod", c))
+                    android.widget.Toast.makeText(ctx, "Skopiowano", android.widget.Toast.LENGTH_SHORT).show()
+                })
+            }
+        }
+        TextButton(onClick = { busy = true; scope.launch { val (c, e) = Repo.newRecoveryCode(ctx); code = c; msg = e; if (c != null) has = true; busy = false } }, enabled = !busy) {
+            Text(if (has == true) "Wygeneruj nowy kod" else "Utwórz kod odzyskiwania")
+        }
+        Text("Zmień hasło", fontSize = 14.sp, color = Ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        OutlinedTextField(pass, { pass = it }, singleLine = true, label = { Text("Nowe hasło (min. 8 znaków)") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = { busy = true; scope.launch { msg = Repo.changePassword(ctx, pass) ?: "✓ Hasło zmienione"; if (msg!!.startsWith("✓")) pass = ""; busy = false } }, enabled = !busy && pass.length >= 8) { Text("Zapisz nowe hasło") }
+        msg?.let { P(it, if (it.startsWith("✓")) Up else Down, 12) }
     }
 }
