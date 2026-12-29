@@ -36,7 +36,9 @@ private val PLS = Locale("pl", "PL")
 object ProfileNav { val code = mutableStateOf<String?>(null) }
 
 fun ago(ts: String): String = runCatching {
-    val m = Duration.between(Instant.parse(ts.replace(" ", "T").let { if (it.endsWith("Z") || it.contains("+")) it else it + "Z" }), Instant.now()).toMinutes()
+    val t = ts.replace(" ", "T")
+    val inst = runCatching { java.time.OffsetDateTime.parse(t).toInstant() }.getOrElse { Instant.parse(if (t.endsWith("Z")) t else t + "Z") }
+    val m = Duration.between(inst, Instant.now()).toMinutes()
     when { m < 1 -> "przed chwilą"; m < 60 -> "$m min temu"; m < 24 * 60 -> "${m / 60} godz. temu"; m < 48 * 60 -> "wczoraj"; else -> "${m / (24 * 60)} dni temu" }
 }.getOrDefault("")
 
