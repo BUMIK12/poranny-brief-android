@@ -371,9 +371,11 @@ fun PlateDialog(start: Double, barbell: Boolean, onDismiss: () -> Unit) {
                     if (left > 0.01) Text("Nie da się dokładnie — brakuje " + fmtKg(left) + " kg", fontSize = 12.sp, color = Down)
                 }
                 Text("Rozgrzewka", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.padding(top = 14.dp))
-                val warm = buildList {
-                    if (barbell) add(bar to 10) else add((target * 0.3) to 12)
-                    listOf(0.4 to 8, 0.6 to 5, 0.75 to 3, 0.85 to 1).forEach { (f, r) -> val k = Math.round(target * f / 2.5) * 2.5; if (k > (lastOrNull()?.first ?: 0.0) + 1) add(k to r) }
+                val warm = ArrayList<Pair<Double, Int>>()
+                warm.add(if (barbell) bar to 10 else Math.round(target * 0.3 / 2.5) * 2.5 to 12)
+                for ((f, r) in listOf(0.4 to 8, 0.6 to 5, 0.75 to 3, 0.85 to 1)) {
+                    val k = Math.round(target * f / 2.5) * 2.5
+                    if (k > warm.last().component1() + 1) warm.add(k to r)
                 }
                 if (target < 30) P("Przy takim ciężarze wystarczy 1–2 lekkie serie po 10–12 powtórzeń.", Soft, 12)
                 else warm.forEach { (k, r) ->
